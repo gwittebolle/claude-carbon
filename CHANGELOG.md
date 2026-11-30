@@ -2,6 +2,16 @@
 
 ## 2026-11-30
 
+### fix: a failed write leaves nothing behind with sqlite3 3.53
+
+The Stop hook, the agent hook, the rescan and `recompute.sh` write in one transaction,
+passed to sqlite3 as an argument. With sqlite3 3.53.4 (Homebrew's, and the macOS CI
+runner's), a statement that fails there no longer stops the ones after it, so the COMMIT
+still ran: a database locked past the 5 s timeout could leave a session's per-model rows
+without its total, or a recompute with its per-model rows re-derived but not the session
+sums. The SQL now goes through stdin with `-bail`, which stops at the first error on 3.51.0
+and 3.53.4 alike. No factor, price or computed figure changes.
+
 ### docs: METHODOLOGY reads EcoLogits 0.12 for Haiku 5.5, Opus 5.5 and Fable 5.2
 
 With EcoLogits 0.12's Haiku 5.5 entry the Haiku floor stays about 0.07x; its Opus 5.5 and

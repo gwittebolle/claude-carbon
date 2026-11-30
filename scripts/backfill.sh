@@ -267,7 +267,7 @@ while IFS= read -r JSONL_FILE; do
         case "$USAGE" in
           *"
 R	"*)
-            SPLIT_DONE="$(cc_sql -bail -cmd ".timeout 5000" "$DB_PATH" "BEGIN IMMEDIATE;
+            SPLIT_DONE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "(SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND ${SAME}) = 1")
 UPDATE sessions SET cache_creation_1h_tokens = ${CC_U_CW1H}, output_context_sum = ${CC_U_OCTX}, co2_grams = ${CC_U_CO2}, cost_usd = ${CC_U_COST}, agents_collected = ${CC_AGENTS_COLLECTED} WHERE session_id='${SESSION_ID}' AND ${SAME};
 SELECT changes();
@@ -377,8 +377,7 @@ COMMIT;" 2>/dev/null || echo "")"
   # transcript that now yields less is not parsed at every rescan; a legacy row, which
   # over-counted, is the exception. A statement that fails
   # (a lock held past the timeout, for one) stops sqlite3, which exits with the transaction
-  # open, so nothing is written; -bail keeps that true should the SQL ever come through
-  # stdin.
+  # open, so nothing is written (see cc_sql_script).
   if [ "$EXISTS" -gt 0 ]; then
     take_end
     # Without a modification time (stat unusable), the last timestamp in the transcripts
@@ -389,7 +388,7 @@ COMMIT;" 2>/dev/null || echo "")"
     fi
     if [ "$LEGACY" = "1" ] || [ "$ROW_TOKENS" -le "$NEW_TOKENS" ]; then
       KEEP="(SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND ${UNCHANGED}) = 1"
-      WROTE="$(cc_sql -bail -cmd ".timeout 5000" "$DB_PATH" "BEGIN IMMEDIATE;
+      WROTE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$KEEP")
 INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SESSION_ID}'), '${FIRST_TS}'), '${LAST_TS}', COALESCE((SELECT source FROM sessions WHERE session_id='${SESSION_ID}'), 'backfill'), ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED} WHERE ${KEEP};
 SELECT changes();
@@ -413,7 +412,7 @@ COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
 
   # Insert into DB. Its child rows only if no row appeared meanwhile (a Stop hook), which
   # INSERT OR IGNORE then keeps whole.
-  sqlite3 -bail -cmd ".timeout 5000" "$DB_PATH" "BEGIN IMMEDIATE;
+  cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SESSION_ID}')")
 INSERT OR IGNORE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) VALUES ('${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, '${FIRST_TS}', '${LAST_TS}', 'backfill', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED});
 COMMIT;" >/dev/null 2>&1 || { ERRORS=$((ERRORS + 1)); continue; }

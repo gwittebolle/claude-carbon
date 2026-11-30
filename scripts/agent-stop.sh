@@ -246,6 +246,6 @@ SQL="${CC_AGENT_USAGE_DDL}
 BEGIN IMMEDIATE;
 DELETE FROM agent_usage WHERE session_id = '${SESSION_ID}' AND agent_id = '${AGENT_ID}' AND NOT ${FROZEN_SESSION};
 ${ROWS}COMMIT;"
-sqlite3 -bail -cmd ".timeout 5000" "$DB_PATH" "$SQL" >/dev/null 2>&1 \
-  || sqlite3 -bail -cmd ".timeout 5000" "$DB_PATH" "$SQL" >/dev/null 2>&1 || true
+cc_sql_script "$DB_PATH" "$SQL" >/dev/null 2>&1 \
+  || cc_sql_script "$DB_PATH" "$SQL" >/dev/null 2>&1 || true
 exit 0
