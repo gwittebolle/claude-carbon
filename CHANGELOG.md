@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-30
+
+### docs: METHODOLOGY says water is outside the tool
+
+The two WUE rows read "not used in CO2 calc", which suggested a water figure was on the way.
+They are now marked as reference only, and Limitations says the tool reports carbon only, by
+choice. No factor, price or computed figure changes.
+
 ## 2026-11-28
 
 ### docs: METHODOLOGY reads EcoLogits 0.12 for Haiku 5.5, Opus 5.5 and Fable 5.2

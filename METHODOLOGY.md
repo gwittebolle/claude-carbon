@@ -37,12 +37,14 @@ The cache-write TTL tier does not appear in this formula. Writing a 5-minute ent
 
 ## Infrastructure parameters
 
-| Parameter      | Value            | Description                                                                                                                |
-| -------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| PUE            | 1.14             | AWS datacenter power usage effectiveness                                                                                   |
-| CIF            | 0.287 kgCO2e/kWh | AWS region grid CIF, location-based (Jegham et al.); US average is ~380 g/kWh                                              |
-| WUE (on-site)  | 0.18 L/kWh       | Water for datacenter cooling, AWS 2023 value used by Jegham et al.; AWS reports 0.12 L/kWh for 2025 (not used in CO2 calc) |
-| WUE (off-site) | 5.11 L/kWh       | Water for electricity generation (not used in CO2 calc)                                                                    |
+| Parameter      | Value            | Description                                                                                                                                     |
+| -------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| PUE            | 1.14             | AWS datacenter power usage effectiveness                                                                                                        |
+| CIF            | 0.287 kgCO2e/kWh | AWS region grid CIF, location-based (Jegham et al.); US average is ~380 g/kWh                                                                   |
+| WUE (on-site)  | 0.18 L/kWh       | Water for datacenter cooling, AWS 2023 value used by Jegham et al.; AWS reports 0.12 L/kWh for 2025 (reference only, the tool reports no water) |
+| WUE (off-site) | 5.11 L/kWh       | Water for electricity generation (reference only, the tool reports no water)                                                                    |
+
+The two WUE values are listed for anyone who wants to derive water use from the energy above. The tool reports carbon only, by choice (see Limitations).
 
 ## Per-model factors (gCO2e per million tokens)
 
@@ -177,7 +179,8 @@ Costs are in US dollars, the currency of Anthropic's list prices. The tool does 
 
 - Order of magnitude only. Do not use these numbers for regulatory reporting or lifecycle assessments. Reports show a single point estimate by design; combining the documented bands (Opus 2x-5x, cache read 0-0.20, the low-end CIF, usage-only scope), the plausible range around any displayed total is roughly 0.7x to 3x for the parameters the formula contains. The decode-phase dependence on context length is not in the formula and moves a long-context total by a further x1.3 to x5.6 (see Where the estimate stands). Together with the excluded items (embodied hardware, amortized training) this makes the true location-based value more likely above the displayed figure than below it.
 - The primary source is an arXiv preprint, and its method has been publicly criticized: a [November 2025 analysis](https://mementohumani.com/an-analysis-of-how-hungry-is-ai-benchmarking-energy-water-and-carbon-footprint-of-llm-inference/) argues the paper conflates API speed with hardware efficiency, ignores queueing, and that its absolute values are best used as a relative benchmark between models. The cross-checks above (EcoLogits, Couch) mitigate this but do not remove it.
-- Inference only. Training costs, hardware manufacturing, and cooling water are not included.
+- Inference only. Training costs and hardware manufacturing are not included.
+- Carbon only. CO2e is the one environmental impact the tool reports, by choice; water and the others are outside it. The WUE values in Infrastructure parameters are there for reference.
 - Cache read energy is a derived estimate, not a measurement (see Cache read energy below). Cache reads are 90%+ of tokens in Claude Code, and across its hard bound (0-0.20) the chosen factor (default 0.08) swings the headline number from ~0.65x to ~1.5x, the widest single-parameter lever in the tool. At the default, output tokens still dominate the CO2 total.
 - Status line lags by one turn. It reads the session's own row from `carbon.db`, written by the `Stop` hook at the end of every turn, so it shows the same cumulative figure as the reports rather than an independent estimate. Until that row exists (first turn of a session, or no DB) it falls back to a `context_window.total_input_tokens` estimate, which is a snapshot of the current context: no subagents, and it drops back after every compaction. On a long agentic session that fallback understates the total by orders of magnitude, which is why it is only a fallback. Neither value is used in reports.
 - Grid-average, not real-time. The CIF is the static AWS region grid intensity (location-based, 0.287); the US national average is higher (~380 g/kWh). Actual emissions depend on Anthropic's datacenter location, energy mix, and time of day.
