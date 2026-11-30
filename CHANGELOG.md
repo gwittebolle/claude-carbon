@@ -2,6 +2,11 @@
 
 ## 2026-11-30
 
+### docs: METHODOLOGY reads EcoLogits 0.12 for Haiku 5.5, Opus 5.5 and Fable 5.2
+
+With EcoLogits 0.12's Haiku 5.5 entry the Haiku floor stays about 0.07x; its Opus 5.5 and
+Fable 5.2 readings are noted in their paragraphs. No factor, price or computed figure changes.
+
 ### docs: METHODOLOGY says water is outside the tool
 
 The two WUE rows read "not used in CO2 calc", which suggested a water figure was on the way.
