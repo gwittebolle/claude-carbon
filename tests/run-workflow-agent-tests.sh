@@ -262,6 +262,16 @@ check "failed write: counted as an error, not as repaired" "no|no" \
 q "DROP TRIGGER cc_test_fail;"
 CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
 check "failed write: retried by the next rescan" "$WITH|2" "$(tokens "$S6")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S6}';")"
+# The Stop hook's write fails the same way: no child rows without their row
+S61="11111111-aaaa-bbbb-cccc-000000000061"
+make_session "$S61" no
+q "CREATE TRIGGER cc_test_fail_stop BEFORE INSERT ON sessions WHEN NEW.session_id = '${S61}' BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+payload "$S61" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
+check "failed Stop hook write: neither the row nor its child rows" "0|0" \
+  "$(q "SELECT COUNT(*) FROM sessions WHERE session_id='${S61}';")|$(q "SELECT COUNT(*) FROM session_models WHERE session_id='${S61}';")"
+q "DROP TRIGGER cc_test_fail_stop;"
+CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
+check "failed Stop hook write: recorded by the next rescan" "1" "$(q "SELECT COUNT(*) FROM sessions WHERE session_id='${S61}';")"
 
 # ---------------------------------------------------------------- 7. the end of a rewritten row
 # The workflow agent wrote after the main transcript: the rewritten row ends at the agent's
@@ -373,11 +383,15 @@ esac
 exec "${real}" "\$@"
 EOF
   else
+    # A script from cc_sql_script comes on stdin, after -bail: matched with the arguments
     cat > "$1/$2" <<EOF
 #!/usr/bin/env bash
-case "\$*" in
+sql=""
+[ "\$1" = "-bail" ] && sql="\$(cat)"
+case "\$* \$sql" in
   $3) if [ ! -e "${TMPROOT}/race-done" ]; then : > "${TMPROOT}/race-done"; bash "${TMPROOT}/race.sh"; fi ;;
 esac
+[ "\$1" = "-bail" ] && { printf '%s\\n' "\$sql" | "${real}" "\$@"; exit \$?; }
 exec "${real}" "\$@"
 EOF
   fi

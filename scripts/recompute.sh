@@ -149,7 +149,7 @@ fi
 SQL="${SQL}UPDATE sessions SET ${SUM_SET} WHERE ${ELIGIBLE} AND ${HAS_CHILDREN};
 COMMIT;"
 
-sqlite3 -cmd ".timeout 5000" "$DB_PATH" "$SQL"
+cc_sql_script "$DB_PATH" "$SQL" >/dev/null
 
 SPLIT_ROWS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${ELIGIBLE} AND ${HAS_CHILDREN};")"
 WHOLE_ROWS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${ELIGIBLE} AND NOT ${HAS_CHILDREN};")"

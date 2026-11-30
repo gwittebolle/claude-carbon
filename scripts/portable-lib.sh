@@ -730,6 +730,17 @@ cc_sql() {
   printf '%s\n' "${out//$'\r'/}"
 }
 
+# cc_sql_script <db> <sql>: a script of several statements (a transaction) that stops at
+# the first statement that fails, so sqlite3 exits with the transaction open and nothing
+# is written. The SQL goes through stdin with -bail: given as an argument, sqlite3 3.53.4
+# runs the statements after the failing one, the COMMIT included, -bail or not (3.51
+# stopped). Same 5 s busy timeout as the other writers; output and status as cc_sql.
+cc_sql_script() {
+  local out
+  out="$(sqlite3 -bail -cmd ".timeout 5000" "$1" <<<"$2")" || return $?
+  printf '%s\n' "${out//$'\r'/}"
+}
+
 # cc_export_sessions <db>: write sessions-history.tsv next to the DB, one line per
 # session with CO2, oldest first: session id, start time in epoch seconds, grams of CO2,
 # methodology version, project (its folder's name, tabs and line breaks made spaces),
