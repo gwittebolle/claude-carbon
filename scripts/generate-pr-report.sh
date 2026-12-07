@@ -31,6 +31,9 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 FACTORS_FILE="$PROJECT_DIR/data/factors.json"
 DB_PATH="$(cc_path "${CLAUDE_CARBON_DB:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/claude-carbon/carbon.db}")"
 REPO_URL="https://github.com/gwittebolle/claude-carbon"
+# The molecule before "Estimated by", linked to the repository. Posted comments keep pointing
+# to this PNG on main (drawn by scripts/render-mascot.mjs): never rename or move it.
+MOLECULE_IMG='<a href="https://github.com/gwittebolle/claude-carbon"><img src="https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/docs/molecule-pr.png" height="16" alt="claude-carbon"></a>'
 MARKER="<!-- claude-carbon-dev-report -->"
 
 DRY_RUN=0
@@ -506,7 +509,7 @@ ${MODEL_ROWS}
 
 <sub>*API list price of the equivalent usage; a subscription bills its flat fee instead.</sub>
 ${AGENTS_LINE}
-<sub>Local Claude Code sessions on \`${BRANCH}\` · Estimated by [claude-carbon](${REPO_URL}) · [methodology](${REPO_URL}/blob/main/METHODOLOGY.md) · [turn off](${REPO_URL}#pr-dev-footprint-carbon-pr) · team view · [tokenclimate.com](https://tokenclimate.com/en?ref=carbon-pr)</sub>"
+<sub>Local Claude Code sessions on \`${BRANCH}\` · ${MOLECULE_IMG} Estimated by [claude-carbon](${REPO_URL}) · [methodology](${REPO_URL}/blob/main/METHODOLOGY.md) · [turn off](${REPO_URL}#pr-dev-footprint-carbon-pr) · team view · [tokenclimate.com](https://tokenclimate.com/en?ref=carbon-pr)</sub>"
 
 if [ "$DRY_RUN" = "1" ]; then
   echo "$BODY"
