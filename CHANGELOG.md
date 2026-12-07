@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-07
+
+### docs: README gives the Homebrew install
+
+The formula is in Homebrew's core repository since 1.21.0, so "Other ways to install" now
+lists `brew install claude-carbon` then `claude-carbon setup`. The update, uninstall and
+ccstatusline sections give the Homebrew command or path. No factor, price or computed figure
+changes.
+
 ## 2026-11-30
 
 ### fix: a failed write leaves nothing behind with sqlite3 3.53

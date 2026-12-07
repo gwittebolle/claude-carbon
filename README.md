@@ -73,6 +73,14 @@ The plugin sets that status line once, at its first session start, and only when
 
   If the mode selector under the prompt shows **Auto**, pick **Manual** first: auto mode blocks a command that downloads a script and runs it. You can read [install.sh](install.sh) before running it.
 - **With Node.js:** `npx claude-carbon` runs the same installer.
+- **With [Homebrew](https://brew.sh),** on macOS and Linux:
+
+  ```bash
+  brew install claude-carbon
+  claude-carbon setup
+  ```
+
+  `claude-carbon setup` wires the status line, the hooks and the `/carbon-*` commands; if the installer already did, it stops and offers `--replace`. Update with `brew upgrade claude-carbon`: the next Claude Code session brings the mod and your history to the new version. Before `brew uninstall claude-carbon`, run `claude-carbon uninstall`. Edits to `data/factors.json` inside a Homebrew install are lost on upgrade.
 
 Use one way only: the plugin and the installer together would run every hook twice. Already installed with the installer? Nothing to change, `/carbon-update` keeps it up to date.
 
@@ -451,7 +459,7 @@ Claude Code accepts a single `statusLine` command, so claude-carbon's full statu
 ~/code/claude-carbon/scripts/statusline.sh --segment
 ```
 
-(adjust the path if you installed with `CLAUDE_CARBON_DIR`). The widget receives the same status JSON on stdin and prints just the cost + CO2 pair, e.g. `$0.68 · 35gCO₂`. Segment mode never touches the network. Recording to the local database is unaffected either way: persistence runs from hooks, not from the status line.
+(adjust the path if you installed with `CLAUDE_CARBON_DIR`; with Homebrew it is `$(brew --prefix)/opt/claude-carbon/libexec/scripts/statusline.sh --segment`, which stays the same across upgrades). The widget receives the same status JSON on stdin and prints just the cost + CO2 pair, e.g. `$0.68 · 35gCO₂`. Segment mode never touches the network. Recording to the local database is unaffected either way: persistence runs from hooks, not from the status line.
 
 With the segment in ccstatusline, the [mod](#the-mod-carbon-panel-and-the-co2-of-each-answer)'s session entry under the prompt shows the total a second time. Turn it off with the `showSessionTotal` option in `/config`; the desktop app, which has no status line, keeps it.
 
@@ -495,7 +503,7 @@ When a newer version is available, the status line shows a discreet `⬆ /carbon
 - **Everywhere the mod runs** (the desktop app, and a terminal without the claude-carbon status line), the same hint ends the session entry under the prompt, and the `/carbon-panel` pane names the version at the top of its foot. For a plugin install, the same daily background check asks GitHub for the release tags only and never touches Claude Code's plugin cache.
 - **Installed before the summer of 2026** (version 1.0, no hint at all)? Run the install again, from the app or the terminal, as in [Install](#install).
 
-To update, run `/carbon-update` in Claude Code, whichever way you installed: for the plugin it runs Claude Code's `claude plugin marketplace update claude-carbon` and `claude plugin update claude-carbon@claude-carbon`, for the installer's clone its own updater. Restart Claude Code afterwards. With both installs, as when the status line runs from a clone, only the plugin is updated and the command gives the `git pull` for the clone. You can also re-run the installer:
+To update, run `/carbon-update` in Claude Code, whichever way you installed: for the plugin it runs Claude Code's `claude plugin marketplace update claude-carbon` and `claude plugin update claude-carbon@claude-carbon`, for the installer's clone its own updater. Restart Claude Code afterwards. Installed with Homebrew, it gives `brew upgrade claude-carbon`, the way to update that install. With both installs, as when the status line runs from a clone, only the plugin is updated and the command gives the `git pull` for the clone. You can also re-run the installer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.sh | bash
@@ -515,6 +523,8 @@ bash ~/code/claude-carbon/scripts/configure-settings.sh --remove
 ```
 
 (adjust the path if you installed with `CLAUDE_CARBON_DIR`). It takes the status line, the hooks, the `/carbon-*` commands and the mod's copy out of `~/.claude`, and nothing that belongs to another tool: a status line that calls `statusline.sh --segment` stays, and so does any other hook of a group it shared. Your history stays in `~/.claude/claude-carbon/`. To remove everything, delete that folder and the clone afterwards.
+
+With Homebrew: `claude-carbon uninstall`, then `brew uninstall claude-carbon`. Your history stays in `~/.claude/claude-carbon/`.
 
 For the plugin: `claude plugin uninstall claude-carbon@claude-carbon`, then take the `statusLine` entry that names `claude-carbon/statusline.sh` out of `~/.claude/settings.json`: the plugin cannot do it as it goes, and once it is gone that status line prints nothing. A plugin turned off rather than uninstalled keeps drawing it, until you take that entry out. `CLAUDE_CARBON_NO_STATUSLINE=1` keeps the plugin from setting a status line at all. The plugin sets it once: to have it set again after you removed it, delete `~/.claude/claude-carbon/statusline-set`.
 
