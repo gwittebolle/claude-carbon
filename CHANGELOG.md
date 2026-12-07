@@ -2,12 +2,14 @@
 
 ## 2026-12-07
 
-### docs: README gives the Homebrew install
+### docs: README gives one install command per system
 
-The formula is in Homebrew's core repository since 1.21.0, so "Other ways to install" now
-lists `brew install claude-carbon` then `claude-carbon setup`. The update, uninstall and
-ccstatusline sections give the Homebrew command or path. No factor, price or computed figure
-changes.
+The plugin stays the install for every system. The block under it, now "Without the plugin",
+gives one command per system: Homebrew on macOS (the formula is in Homebrew's core repository
+since 1.21.0), the `curl` installer on Linux and WSL 2, the PowerShell installer on Windows.
+`npx claude-carbon` is no longer listed; the npm package still runs the same installer. The
+update, uninstall and ccstatusline sections give the Homebrew command or path. No factor,
+price or computed figure changes.
 
 ## 2026-11-30
 

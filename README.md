@@ -48,41 +48,39 @@ The plugin sets that status line once, at its first session start, and only when
 <summary><b>If the install stops</b></summary>
 
 - **macOS opens a window about "command line developer tools".** That is `git`, which Claude Code needs to fetch the plugin and a Mac without developer tools does not have yet. Click **Install**, wait until it finishes (a few minutes), then install again.
-- **"jq is not installed" or "sqlite3 is not installed".** Tell Claude: "Install what is missing.", then restart Claude Code. Every Mac has `sqlite3`, and macOS 15 and later also have `jq`. On an older Mac, Claude can install `jq` with Homebrew, or the installer (under Other ways to install) fetches the official `jq` itself, checked against its published checksum. On Windows, `/carbon-panel` names the one missing and Claude can install it with `winget`. If `winget` answers "Access is denied", security software on the PC is blocking it: allow `winget` there, then try again.
+- **"jq is not installed" or "sqlite3 is not installed".** Tell Claude: "Install what is missing.", then restart Claude Code. Every Mac has `sqlite3`, and macOS 15 and later also have `jq`. On an older Mac, Claude can install `jq` with Homebrew, or the installer (under Without the plugin) fetches the official `jq` itself, checked against its published checksum. On Windows, `/carbon-panel` names the one missing and Claude can install it with `winget`. If `winget` answers "Access is denied", security software on the PC is blocking it: allow `winget` there, then try again.
 - **Windows says Git Bash is missing.** Install [Git for Windows](https://git-scm.com/downloads/win) (Claude Code needs it on Windows anyway), quit the app completely and reopen it, then install again in a new session. Claude Code looks for Git Bash when a session starts, so a session open during the Git install still runs without it.
 - **Installed from Anthropic's community marketplace and the plugin fails to load?** The `co2-tracker@claude-community` entry is pinned to a release from August 2026 that current Claude Code rejects ("Duplicate hooks file detected"). Run `/plugin uninstall co2-tracker@claude-community`, then install as above.
 
 </details>
 
 <details>
-<summary><b>Other ways to install</b></summary>
+<summary><b>Without the plugin: one command per system</b></summary>
 
-- **The installer**, a script that clones this repository and wires everything into `~/.claude/settings.json` itself. Paste this message into Claude Code, or run the command after the colon yourself in a terminal:
+These wire the status line and the hooks straight into `~/.claude/settings.json`, outside Claude Code's plugin system. Pick the line for your system, and use one way only: the plugin and one of these together would run every hook twice.
 
-  ```text
-  Install claude-carbon for me by running this command:
-  curl -fsSL https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.sh | bash
-  ```
+**macOS**, with [Homebrew](https://brew.sh):
 
-  On Windows, in PowerShell (it needs [Git for Windows](https://git-scm.com/downloads/win) and two packages first, see [Windows](#windows)):
+```bash
+brew install claude-carbon
+claude-carbon setup
+```
 
-  ```text
-  Install claude-carbon for me by running this command in PowerShell:
-  irm https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.ps1 | iex
-  ```
+Update with `brew upgrade claude-carbon`: the next Claude Code session brings the mod and your history to the new version. Before `brew uninstall claude-carbon`, run `claude-carbon uninstall`. Edits to `data/factors.json` inside a Homebrew install are lost on upgrade. If the installer below is already wired, `claude-carbon setup` stops and offers `--replace`.
 
-  If the mode selector under the prompt shows **Auto**, pick **Manual** first: auto mode blocks a command that downloads a script and runs it. You can read [install.sh](install.sh) before running it.
-- **With Node.js:** `npx claude-carbon` runs the same installer.
-- **With [Homebrew](https://brew.sh),** on macOS and Linux:
+**Linux, WSL 2, or a Mac without Homebrew**, the installer: a script that clones this repository into `~/code/claude-carbon` and wires everything itself. `/carbon-update` keeps it up to date.
 
-  ```bash
-  brew install claude-carbon
-  claude-carbon setup
-  ```
+```bash
+curl -fsSL https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.sh | bash
+```
 
-  `claude-carbon setup` wires the status line, the hooks and the `/carbon-*` commands; if the installer already did, it stops and offers `--replace`. Update with `brew upgrade claude-carbon`: the next Claude Code session brings the mod and your history to the new version. Before `brew uninstall claude-carbon`, run `claude-carbon uninstall`. Edits to `data/factors.json` inside a Homebrew install are lost on upgrade.
+**Windows**, the same installer in PowerShell, once Git for Windows, `jq` and `sqlite3` are in place (see [Windows](#windows)):
 
-Use one way only: the plugin and the installer together would run every hook twice. Already installed with the installer? Nothing to change, `/carbon-update` keeps it up to date.
+```powershell
+irm https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.ps1 | iex
+```
+
+You can read [install.sh](install.sh) before running it. Claude Code can also run the installer for you: paste the command and ask it to. If the mode selector under the prompt shows **Auto**, pick **Manual** first: auto mode blocks a command that downloads a script and runs it.
 
 </details>
 
