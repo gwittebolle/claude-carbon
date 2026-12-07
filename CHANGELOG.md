@@ -4,7 +4,7 @@
 
 ### feat: the /carbon-pr comment carries the molecule
 
-The footer of the PR comment shows the pixel molecule of the `/carbon-panel` pane, 12 px high,
+The footer of the PR comment shows the pixel molecule of the `/carbon-panel` pane, 16 px high,
 before "Estimated by claude-carbon", linked to the repository. `scripts/render-mascot.mjs` draws
 it from the mod's own pixels into `docs/molecule-pr.png`, which posted comments load from
 `main`. No factor, price or computed figure changes.

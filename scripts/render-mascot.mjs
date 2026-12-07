@@ -122,8 +122,8 @@ writeFileSync(join(REPO, "docs/molecule-moods.svg"), moods);
 console.log(`docs/molecule-moods.svg: ${moods.length} bytes`);
 
 // ── The PR comment's molecule: one still blue molecule, smiling, as a PNG ───────
-// /carbon-pr's footer shows it at 14 px high; GitHub does not play an SVG's CSS there
-// and proxies the image, so a PNG at 4x keeps it sharp. Posted comments point to this
+// /carbon-pr's footer shows it 16 px high, one CSS pixel per sprite pixel (12 px blurred
+// the face). GitHub does not play an SVG's CSS there, so a PNG, drawn at 4x for HiDPI. Posted comments point to this
 // file on main: never rename or move it.
 {
   const SCALE = 4;
