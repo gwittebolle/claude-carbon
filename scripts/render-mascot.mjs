@@ -5,6 +5,7 @@
 //                            walking at the pace the pane gives its colour, with the
 //                            faces of a light, an ordinary or a heavy session
 //   docs/molecule-moods.svg  the eight moods, each with its caption
+//   docs/molecule-pr.png     one still molecule for the /carbon-pr comment's footer
 // CSS animations, no script; still under reduced motion.
 // With --gif <file>: the moods as an animated GIF too, for places an SVG does not play
 // (a social post). Needs ImageMagick (`magick`).
@@ -15,6 +16,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 
 import {
   IDLE_STEP_MS,
@@ -118,6 +120,47 @@ const moods = svgOf(
 );
 writeFileSync(join(REPO, "docs/molecule-moods.svg"), moods);
 console.log(`docs/molecule-moods.svg: ${moods.length} bytes`);
+
+// ── The PR comment's molecule: one still blue molecule, smiling, as a PNG ───────
+// /carbon-pr's footer shows it at 14 px high; GitHub does not play an SVG's CSS there
+// and proxies the image, so a PNG at 4x keeps it sharp. Posted comments point to this
+// file on main: never rename or move it.
+{
+  const SCALE = 4;
+  const color = PALETTE[1];
+  const rgba = (hex) => [...[1, 3, 5].map((o) => Number.parseInt(hex.slice(o, o + 2), 16)), 255];
+  const ink = { body: rgba(color), eye: rgba(eyesFor(color)), outline: rgba(OUTLINE) };
+  const grid = pixels(faceFrame(0, "happy"));
+  const width = SPRITE_WIDTH * SCALE;
+  const height = SPRITE_HEIGHT * SCALE;
+  // Each row opens with filter byte 0 (none); empty cells stay transparent
+  const raw = Buffer.alloc(height * (width * 4 + 1));
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const c = ink[grid[Math.floor(y / SCALE)]?.[Math.floor(x / SCALE)]];
+      if (c) raw.set(c, y * (width * 4 + 1) + 1 + x * 4);
+    }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8); // 8 bits, RGBA, deflate, no filter set, no interlace
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw, { level: 9 })),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  writeFileSync(join(REPO, "docs/molecule-pr.png"), png);
+  console.log(`docs/molecule-pr.png: ${png.length} bytes`);
+}
 
 // ── The GIF: the same moods drawn frame by frame, on white ──────────────────────
 const gifAt = process.argv.indexOf("--gif");
