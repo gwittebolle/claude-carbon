@@ -37,6 +37,10 @@
 
 set -u
 
+# These fixtures give different sessions the same message ids, which the database would read
+# as one session replaying another's messages; real sessions never share them (tests/run-dedup-tests.sh).
+export CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 PERSIST="${REPO_DIR}/scripts/persist-session.sh"

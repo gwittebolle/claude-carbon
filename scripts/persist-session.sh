@@ -43,6 +43,18 @@ METHODOLOGY_VERSION=2
 # Migrate schema if needed (idempotent; a single probe once migrated)
 cc_ensure_schema "$DB_PATH"
 
+# Messages another session counted first (a fork or resume replays them) are left out of this
+# one, and the ones it counts are claimed below, in the transaction that stores the row.
+# Without a scratch file nothing is skipped, as before.
+CC_DEDUP_KEYS_FILE=""
+if [ "${CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP:-0}" != "1" ] \
+  && CC_DEDUP_KEYS_FILE="$(mktemp "$(cc_tmpdir)/claude-carbon-keys.XXXXXX" 2>/dev/null)" \
+  && [ -n "$CC_DEDUP_KEYS_FILE" ]; then
+  trap 'rm -f "$CC_DEDUP_KEYS_FILE"' EXIT
+  # shellcheck disable=SC2034 # read by cc_session_usage
+  CC_DEDUP_DB="$DB_PATH"
+fi
+
 # Read stdin
 INPUT="$(cat 2>/dev/null)" || exit 0
 [ -n "$INPUT" ] || exit 0
@@ -116,6 +128,7 @@ GIT_BRANCH="${GIT_BRANCH//$CC_SQ/$CC_SQ$CC_SQ}"
 NOT_FROZEN="NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SQL_SESSION_ID}' AND NOT (${CC_NOT_FROZEN}))"
 cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$NOT_FROZEN")
+$(cc_claim_sql "$SESSION_ID" "$CC_DEDUP_KEYS_FILE" "$NOT_FROZEN")
 INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) SELECT '${SQL_SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SQL_SESSION_ID}'), '${NOW}'), '${NOW}', 'live', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED} WHERE ${NOT_FROZEN};
 COMMIT;" >/dev/null 2>&1 || true
 

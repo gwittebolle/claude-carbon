@@ -21,6 +21,12 @@ set -euo pipefail
 # co2_grams and cost_usd become the sum over its models, which is what the Stop hook
 # would store today. A row whose totals disagree with its transcript is left alone.
 #
+# A message another session counted first (a fork or resume replays its parent's) is left out
+# of the session that replays it: sessions are visited oldest first, each claims its messages in
+# message_owner (see "Across sessions" in portable-lib.sh), and a row recorded before that, which
+# counted the replayed messages too, is rebuilt without them while its transcripts still hold at
+# least what it stored (nothing purged), like a legacy row.
+#
 # A row is rewritten from its transcripts (refresh, workflow pass) only if it holds no
 # more tokens than the new parse once the write lock is held: usage only grows, so a row
 # with more was written meanwhile by a Stop hook that saw more of the session. The one
@@ -59,6 +65,40 @@ REBUILT=0
 # The CO2 of the rebuilt legacy rows, as stored and as rebuilt: the gap is said once
 REBUILT_FROM=0
 REBUILT_TO=0
+# The rows rebuilt without the messages an older session counted (see the cross-session pass)
+DEDUPED=0
+DEDUPED_FROM=0
+DEDUPED_TO=0
+
+# The messages another session counted first are left out of a session, and the ones it counts
+# are claimed with its row. Without a scratch file nothing is skipped, as before.
+CC_DEDUP_KEYS_FILE=""
+if [ "${CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP:-0}" != "1" ] \
+  && CC_DEDUP_KEYS_FILE="$(mktemp "$(cc_tmpdir)/claude-carbon-keys.XXXXXX" 2>/dev/null)" \
+  && [ -n "$CC_DEDUP_KEYS_FILE" ]; then
+  trap 'rm -f "$CC_DEDUP_KEYS_FILE"' EXIT
+  # shellcheck disable=SC2034 # read by cc_session_usage
+  CC_DEDUP_DB="$DB_PATH"
+fi
+
+# transcripts_oldest_first: the session transcripts under projects/, one path per line, the
+# oldest session first (its transcript's first timestamp), so a session claims its messages
+# before a fork or resume that replays them. A fork shares its parent's first message, so the
+# start ties: the older file, then the path, breaks it. A session that has claimed already goes
+# by its row's start, which saves the read: where it sorts no longer matters.
+transcripts_oldest_first() {
+  local f id ts known
+  known="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT s.session_id || '|' || COALESCE(s.started_at, '') FROM sessions s WHERE EXISTS (SELECT 1 FROM message_owner m WHERE m.session_id = s.session_id);" 2>/dev/null)" || known=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    id="$(basename "$f" .jsonl)"
+    echo "$f" | grep -qE '/(subagents|vercel-plugin)/' && continue
+    echo "$id" | grep -qiE '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || continue
+    ts="$(awk -F'|' -v id="$id" '$1 == id { print $2; exit }' <<<"$known")"
+    [ -n "$ts" ] || ts="$(jq -Rrn 'first(inputs | fromjson? | .timestamp? // empty | strings) // ""' "$f" 2>/dev/null)" || ts=""
+    printf '%s\t%s\t%s\n' "$ts" "$(cc_birth "$f")" "$f"
+  done < <(find "${CONFIG_DIR}/projects" -maxdepth 2 -name "*.jsonl" 2>/dev/null) | LC_ALL=C sort | cut -f3-
+}
 
 # legacy_complete <main transcript> <session id>: 0 when the session's transcripts still give
 # at least what its legacy row stored. That row summed, over the main transcript and
@@ -199,6 +239,25 @@ while IFS= read -r JSONL_FILE; do
   USAGE=""
   PARSED=0
   WF_TRIGGER=0
+  # Cross-session pass: a session that has claimed nothing yet (recorded before message_owner
+  # existed) is parsed, oldest first, leaving out what an older session counted, and claims the
+  # rest. Its row drops only when its transcripts still hold at least what it stored (nothing
+  # purged); otherwise it keeps its figure and only claims. A legacy row is rebuilt below.
+  DEDUP=0
+  if [ "$EXISTS" -gt 0 ] && [ "$LEGACY" = "0" ] && [ "$ROW_TOKENS" -gt 0 ] && [ -n "${CC_DEDUP_DB:-}" ]; then
+    CLAIMED="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COUNT(*) FROM message_owner WHERE session_id='${SESSION_ID}';" 2>/dev/null || echo 1)"
+    if [ "$CLAIMED" = "0" ] && parse_once; then
+      if [ "$CC_U_SKIPPED" -gt 0 ] 2>/dev/null && [ "$ROW_TOKENS" -le "$((CC_U_IN + CC_U_CR + CC_U_OUT + CC_U_SKIPPED))" ]; then
+        DEDUP=1
+        STALE=1
+        DEDUP_G="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COALESCE(co2_grams, 0) FROM sessions WHERE session_id='${SESSION_ID}';" 2>/dev/null)" || DEDUP_G=0
+      else
+        cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
+$(cc_claim_sql "$SESSION_ID" "$CC_DEDUP_KEYS_FILE")
+COMMIT;" >/dev/null 2>&1 || ERRORS=$((ERRORS + 1))
+      fi
+    fi
+  fi
   if [ "$EXISTS" -gt 0 ] && [ "$STALE" != "1" ]; then
     WF_DIR="$(dirname "$JSONL_FILE")/${SESSION_ID}/subagents/workflows"
     if [ -d "$WF_DIR" ]; then
@@ -347,8 +406,8 @@ COMMIT;" 2>/dev/null || echo "")"
   LAST_TS="$CC_U_LAST_TS"
   GIT_BRANCH="$CC_U_BRANCH"
 
-  # Skip empty sessions
-  if [ "$CC_U_IN" = "0" ] && [ "$CC_U_OUT" = "0" ]; then
+  # Skip empty sessions (a row that was all replay is rebuilt, to nothing)
+  if [ "$CC_U_IN" = "0" ] && [ "$CC_U_OUT" = "0" ] && [ "$DEDUP" != "1" ]; then
     SKIPPED=$((SKIPPED + 1))
     continue
   fi
@@ -386,10 +445,11 @@ COMMIT;" 2>/dev/null || echo "")"
     else
       LAST_TS="$CC_U_LAST_TS"
     fi
-    if [ "$LEGACY" = "1" ] || [ "$ROW_TOKENS" -le "$NEW_TOKENS" ]; then
+    if [ "$LEGACY" = "1" ] || [ "$DEDUP" = "1" ] || [ "$ROW_TOKENS" -le "$NEW_TOKENS" ]; then
       KEEP="(SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND ${UNCHANGED}) = 1"
       WROTE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$KEEP")
+$(cc_claim_sql "$SESSION_ID" "$CC_DEDUP_KEYS_FILE" "$KEEP")
 INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SESSION_ID}'), '${FIRST_TS}'), '${LAST_TS}', COALESCE((SELECT source FROM sessions WHERE session_id='${SESSION_ID}'), 'backfill'), ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED} WHERE ${KEEP};
 SELECT changes();
 COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
@@ -404,6 +464,10 @@ COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
         REBUILT=$((REBUILT + 1))
         REBUILT_FROM="$(LC_ALL=C awk -v a="$REBUILT_FROM" -v b="${LEGACY_G%$'\r'}" 'BEGIN { printf "%.3f", a + b }')"
         REBUILT_TO="$(LC_ALL=C awk -v a="$REBUILT_TO" -v b="$CC_U_CO2" 'BEGIN { printf "%.3f", a + b }')"
+      elif [ "$DEDUP" = "1" ]; then
+        DEDUPED=$((DEDUPED + 1))
+        DEDUPED_FROM="$(LC_ALL=C awk -v a="$DEDUPED_FROM" -v b="${DEDUP_G%$'\r'}" 'BEGIN { printf "%.3f", a + b }')"
+        DEDUPED_TO="$(LC_ALL=C awk -v a="$DEDUPED_TO" -v b="$CC_U_CO2" 'BEGIN { printf "%.3f", a + b }')"
       elif [ "$WF_TRIGGER" = "1" ]; then WORKFLOWS=$((WORKFLOWS + 1))
       else REFRESHED=$((REFRESHED + 1)); fi
     fi
@@ -414,12 +478,13 @@ COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
   # INSERT OR IGNORE then keeps whole.
   cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SESSION_ID}')")
+$(cc_claim_sql "$SESSION_ID" "$CC_DEDUP_KEYS_FILE" "NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SESSION_ID}')")
 INSERT OR IGNORE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) VALUES ('${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, '${FIRST_TS}', '${LAST_TS}', 'backfill', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED});
 COMMIT;" >/dev/null 2>&1 || { ERRORS=$((ERRORS + 1)); continue; }
 
   ADDED=$((ADDED + 1))
 
-done < <(find "${CONFIG_DIR}/projects" -maxdepth 2 -name "*.jsonl" 2>/dev/null)
+done < <(transcripts_oldest_first)
 
 # The usage cache: a session's file unused for 45 days (its transcripts are gone by then),
 # and the temporary files an interrupted write left
@@ -431,15 +496,20 @@ echo "  Backfill complete: ${ADDED} sessions added, ${SKIPPED} skipped, ${ERRORS
 if [ "$REFRESHED" -gt 0 ]; then
   echo "  Refreshed ${REFRESHED} session(s) whose transcript grew after they were last recorded."
 fi
+# In kgCO2 from a kilogram on, one decimal, as the status line writes it
+co2_text() { printf '%sCO₂' "$(LC_ALL=C awk -v g="$1" 'BEGIN { if (g >= 1000) printf "%.1f kg", g / 1000; else printf "%.1f g", g }')"; }
 # Said only when the figure moved: the total drops, and /carbon-update shows this line
 if [ "$REBUILT" -gt 0 ]; then
-  # In kgCO2 from a kilogram on, one decimal, as the status line writes it
-  co2_text() { printf '%sCO₂' "$(LC_ALL=C awk -v g="$1" 'BEGIN { if (g >= 1000) printf "%.1f kg", g / 1000; else printf "%.1f g", g }')"; }
   REBUILT_FROM="$(co2_text "$REBUILT_FROM")"
   REBUILT_TO="$(co2_text "$REBUILT_TO")"
   if [ "$REBUILT_FROM" != "$REBUILT_TO" ]; then
     echo "  Rebuilt ${REBUILT} session(s) recorded with the method used before June 2026, from their transcripts: ${REBUILT_FROM} → ${REBUILT_TO}. That method counted replayed messages more than once."
   fi
+fi
+if [ "$DEDUPED" -gt 0 ]; then
+  DEDUPED_FROM="$(co2_text "$DEDUPED_FROM")"
+  DEDUPED_TO="$(co2_text "$DEDUPED_TO")"
+  echo "  Rebuilt ${DEDUPED} session(s) that replay another session's messages (a fork or a resume), from their transcripts: ${DEDUPED_FROM} → ${DEDUPED_TO}. Each message is now counted once, in the session that had it first."
 fi
 if [ "$WORKFLOWS" -gt 0 ]; then
   echo "  Counted the workflow agents of ${WORKFLOWS} session(s) recorded without them."

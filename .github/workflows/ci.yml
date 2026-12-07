@@ -150,6 +150,11 @@ jobs:
       - name: Usage cache
         run: bash tests/run-usage-cache-tests.sh
 
+      # A fork or resume replays its parent's messages: counted once, in the session that had
+      # them first (message_owner), by the Stop hook and the rescan. Throwaway CLAUDE_CONFIG_DIR.
+      - name: Forked and resumed sessions
+        run: bash tests/run-dedup-tests.sh
+
   portability:
     name: portability contract
     runs-on: ubuntu-latest
@@ -249,6 +254,10 @@ jobs:
       - name: Usage cache
         if: always()
         run: /bin/bash tests/run-usage-cache-tests.sh
+
+      - name: Forked and resumed sessions
+        if: always()
+        run: /bin/bash tests/run-dedup-tests.sh
 
       - name: Session history export
         if: always()

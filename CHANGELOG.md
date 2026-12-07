@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-04
+
+### fix: a forked or resumed session no longer counts its parent's messages again
+
+Forking or resuming a session starts a new transcript with a copy of the original's messages
+(same `message.id` and `requestId`, new `uuid`s). The per-file dedup could not see them, so the
+original and the fork each counted the same API calls. On a real user database with 15% forks or resumes, about a fifth of the CO2 was counted twice.
+
+The database now records which session counted each message first (`message_owner`). The Stop
+hook and `backfill.sh` leave out of a session the messages another one owns, and claim the rest
+in the transaction that stores its row. The claim outlives the parent's transcript. The rescan
+visits sessions oldest first and rebuilds a row recorded before this, without the replayed
+messages, while its transcripts still hold at least what it stored (nothing purged); it says so
+once, with the CO2 before and after; a session that was nothing but replay ends with no tokens.
+The status line's first-turn figure of a fork leaves the replay out too.
+`CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP=1` turns it off. No factor or price changes.
+
 ## 2026-11-30
 
 ### fix: a failed write leaves nothing behind with sqlite3 3.53

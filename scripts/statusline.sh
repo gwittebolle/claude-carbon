@@ -105,6 +105,9 @@ if [ -n "$SESSION_ID" ] && [ -f "$DB_PATH" ] && command -v sqlite3 >/dev/null 2>
     else
       cc_collect_subagents "$(dirname "$TRANSCRIPT_PATH")/${SESSION_ID}/subagents"
       SUB_FILES=(${CC_SUB_FILES[@]+"${CC_SUB_FILES[@]}"})
+      # Read-only: a fork's first turn must not show the messages it replays from its parent
+      # shellcheck disable=SC2034 # read by cc_session_usage
+      CC_DEDUP_DB="$DB_PATH"
       if USAGE="$(cc_session_usage "$FACTORS_FILE" "$PRICES_FILE" "$TRANSCRIPT_PATH" ${SUB_FILES[@]+"${SUB_FILES[@]}"})"; then
         cc_parse_usage "$USAGE"
         CO2_G="$(printf '%s\n' "$CC_U_CO2" | LC_ALL=C awk '{printf "%.0f", $1}')"
