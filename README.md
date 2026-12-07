@@ -3,7 +3,6 @@
 [![GitHub stars](https://img.shields.io/github/stars/gwittebolle/claude-carbon)](https://github.com/gwittebolle/claude-carbon/stargazers)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![GitHub release](https://img.shields.io/github/v/release/gwittebolle/claude-carbon)](https://github.com/gwittebolle/claude-carbon/releases)
-[![npm](https://img.shields.io/npm/v/claude-carbon)](https://www.npmjs.com/package/claude-carbon)
 [![CI](https://github.com/gwittebolle/claude-carbon/actions/workflows/ci.yml/badge.svg)](https://github.com/gwittebolle/claude-carbon/actions/workflows/ci.yml)
 
 claude-carbon is an open source Claude Code plugin that tracks the carbon footprint of your sessions: a live CO2 estimate computed locally from your token usage, in the terminal status line and in the Code tab of the Claude desktop app, next to the session's API-equivalent cost. In the desktop app, `/carbon-panel` opens a pane with a pixel molecule coloured by this session's CO2 against the median of your past sessions, your usage over the period you pick, its warming stripes, and a button for your yearly card.
@@ -48,33 +47,39 @@ The plugin sets that status line once, at its first session start, and only when
 <summary><b>If the install stops</b></summary>
 
 - **macOS opens a window about "command line developer tools".** That is `git`, which Claude Code needs to fetch the plugin and a Mac without developer tools does not have yet. Click **Install**, wait until it finishes (a few minutes), then install again.
-- **"jq is not installed" or "sqlite3 is not installed".** Tell Claude: "Install what is missing.", then restart Claude Code. Every Mac has `sqlite3`, and macOS 15 and later also have `jq`. On an older Mac, Claude can install `jq` with Homebrew, or the installer (under Other ways to install) fetches the official `jq` itself, checked against its published checksum. On Windows, `/carbon-panel` names the one missing and Claude can install it with `winget`. If `winget` answers "Access is denied", security software on the PC is blocking it: allow `winget` there, then try again.
+- **"jq is not installed" or "sqlite3 is not installed".** Tell Claude: "Install what is missing.", then restart Claude Code. Every Mac has `sqlite3`, and macOS 15 and later also have `jq`. On an older Mac, Claude can install `jq` with Homebrew, or the installer (under Without the plugin) fetches the official `jq` itself, checked against its published checksum. On Windows, `/carbon-panel` names the one missing and Claude can install it with `winget`. If `winget` answers "Access is denied", security software on the PC is blocking it: allow `winget` there, then try again.
 - **Windows says Git Bash is missing.** Install [Git for Windows](https://git-scm.com/downloads/win) (Claude Code needs it on Windows anyway), quit the app completely and reopen it, then install again in a new session. Claude Code looks for Git Bash when a session starts, so a session open during the Git install still runs without it.
 - **Installed from Anthropic's community marketplace and the plugin fails to load?** The `co2-tracker@claude-community` entry is pinned to a release from August 2026 that current Claude Code rejects ("Duplicate hooks file detected"). Run `/plugin uninstall co2-tracker@claude-community`, then install as above.
 
 </details>
 
 <details>
-<summary><b>Other ways to install</b></summary>
+<summary><b>Without the plugin: one command per system</b></summary>
 
-- **The installer**, a script that clones this repository and wires everything into `~/.claude/settings.json` itself. Paste this message into Claude Code, or run the command after the colon yourself in a terminal:
+These wire the status line and the hooks straight into `~/.claude/settings.json`, outside Claude Code's plugin system. Pick the line for your system, and use one way only: the plugin and one of these together would run every hook twice.
 
-  ```text
-  Install claude-carbon for me by running this command:
-  curl -fsSL https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.sh | bash
-  ```
+**macOS**, with [Homebrew](https://brew.sh):
 
-  On Windows, in PowerShell (it needs [Git for Windows](https://git-scm.com/downloads/win) and two packages first, see [Windows](#windows)):
+```bash
+brew install claude-carbon
+claude-carbon setup
+```
 
-  ```text
-  Install claude-carbon for me by running this command in PowerShell:
-  irm https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.ps1 | iex
-  ```
+Update with `brew upgrade claude-carbon`: the next Claude Code session brings the mod and your history to the new version. Before `brew uninstall claude-carbon`, run `claude-carbon uninstall`. Edits to `data/factors.json` inside a Homebrew install are lost on upgrade. If the installer below is already wired, `claude-carbon setup` stops and offers `--replace`.
 
-  If the mode selector under the prompt shows **Auto**, pick **Manual** first: auto mode blocks a command that downloads a script and runs it. You can read [install.sh](install.sh) before running it.
-- **With Node.js:** `npx claude-carbon` runs the same installer.
+**Linux, WSL 2, or a Mac without Homebrew**, the installer: a script that clones this repository into `~/code/claude-carbon` and wires everything itself. `/carbon-update` keeps it up to date.
 
-Use one way only: the plugin and the installer together would run every hook twice. Already installed with the installer? Nothing to change, `/carbon-update` keeps it up to date.
+```bash
+curl -fsSL https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.sh | bash
+```
+
+**Windows**, the same installer in PowerShell, once Git for Windows, `jq` and `sqlite3` are in place (see [Windows](#windows)):
+
+```powershell
+irm https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.ps1 | iex
+```
+
+You can read [install.sh](install.sh) before running it. Claude Code can also run the installer for you: paste the command and ask it to. If the mode selector under the prompt shows **Auto**, pick **Manual** first: auto mode blocks a command that downloads a script and runs it.
 
 </details>
 
@@ -435,7 +440,7 @@ To offer the plugin to everyone who works in a repository, commit this in its `.
 
 Enabling it in the repository does not download it to anyone's machine, since the plugin comes from a remote marketplace: each collaborator runs `claude plugin install claude-carbon@claude-carbon --scope project` once in their clone, after trusting the folder. Anyone who does not want it sets `"claude-carbon@claude-carbon": false` under `enabledPlugins` in their own `.claude/settings.local.json`. Each person's figures stay on their machine.
 
-The curl, PowerShell and npm installers set up the status line, the database and the hooks, and copy the mod alone to `~/.claude/skills/claude-carbon/`, which Claude Code loads as `claude-carbon@skills-dir`. `/carbon-update` keeps that copy up to date. The copy holds no hook, so nothing runs twice. Restart Claude Code after the install; the mod loads once the folder you open is trusted. Its median starts from zero: answers recorded by another install of the mod do not carry over. With this copy the mod shows in the terminal, in the editor's integrated terminal and in the desktop app's Code tab.
+The curl, PowerShell and npm installers and `claude-carbon setup` (Homebrew) set up the status line, the database and the hooks, and copy the mod alone to `~/.claude/skills/claude-carbon/`, which Claude Code loads as `claude-carbon@skills-dir`. `/carbon-update` keeps that copy up to date; under Homebrew, the first session after `brew upgrade` does. The copy holds no hook, so nothing runs twice. Restart Claude Code after the install; the mod loads once the folder you open is trusted. Its median starts from zero: answers recorded by another install of the mod do not carry over. With this copy the mod shows in the terminal, in the editor's integrated terminal and in the desktop app's Code tab.
 
 To turn it off, run `claude plugin disable claude-carbon@skills-dir`. To remove it, run the installer with `CLAUDE_CARBON_NO_MOD=1` on the `bash` side (`curl … | CLAUDE_CARBON_NO_MOD=1 bash`); keep the variable set, in your shell or in the `env` block of `settings.json`, or the next `/carbon-update` puts it back. The installer leaves alone a `skills/claude-carbon/` folder it did not make, and skips the copy while the claude-carbon plugin is enabled. Pick one of the two: the plugin added on top of an installer runs the hooks twice.
 
@@ -451,7 +456,7 @@ Claude Code accepts a single `statusLine` command, so claude-carbon's full statu
 ~/code/claude-carbon/scripts/statusline.sh --segment
 ```
 
-(adjust the path if you installed with `CLAUDE_CARBON_DIR`). The widget receives the same status JSON on stdin and prints just the cost + CO2 pair, e.g. `$0.68 · 35gCO₂`. Segment mode never touches the network. Recording to the local database is unaffected either way: persistence runs from hooks, not from the status line.
+(adjust the path if you installed with `CLAUDE_CARBON_DIR`; with Homebrew it is `$(brew --prefix)/opt/claude-carbon/libexec/scripts/statusline.sh --segment`, which stays the same across upgrades). The widget receives the same status JSON on stdin and prints just the cost + CO2 pair, e.g. `$0.68 · 35gCO₂`. Segment mode never touches the network. Recording to the local database is unaffected either way: persistence runs from hooks, not from the status line.
 
 With the segment in ccstatusline, the [mod](#the-mod-carbon-panel-and-the-co2-of-each-answer)'s session entry under the prompt shows the total a second time. Turn it off with the `showSessionTotal` option in `/config`; the desktop app, which has no status line, keeps it.
 
@@ -489,13 +494,13 @@ The methodology is pinned by golden test vectors in [`tests/methodology-vectors.
 
 ## Updating
 
-When a newer version is available, the status line shows a discreet `⬆ /carbon-update` hint. The check runs in the background (at most once a day, never on the status line's hot path); opt out with `CLAUDE_CARBON_NO_UPDATE_NOTIFIER=1`.
+When a newer version is available, the status line shows a discreet `⬆ /carbon-update` hint. The check runs in the background (at most once a day, never on the status line's hot path); opt out with `CLAUDE_CARBON_NO_UPDATE_NOTIFIER=1`. A Homebrew install gets no hint: `brew outdated` lists it.
 
 - **In a terminal with a git-clone install**, that hint appears at the end of the status line, naming the new version.
 - **Everywhere the mod runs** (the desktop app, and a terminal without the claude-carbon status line), the same hint ends the session entry under the prompt, and the `/carbon-panel` pane names the version at the top of its foot. For a plugin install, the same daily background check asks GitHub for the release tags only and never touches Claude Code's plugin cache.
 - **Installed before the summer of 2026** (version 1.0, no hint at all)? Run the install again, from the app or the terminal, as in [Install](#install).
 
-To update, run `/carbon-update` in Claude Code, whichever way you installed: for the plugin it runs Claude Code's `claude plugin marketplace update claude-carbon` and `claude plugin update claude-carbon@claude-carbon`, for the installer's clone its own updater. Restart Claude Code afterwards. With both installs, as when the status line runs from a clone, only the plugin is updated and the command gives the `git pull` for the clone. You can also re-run the installer:
+To update, run `/carbon-update` in Claude Code, whichever way you installed: for the plugin it runs Claude Code's `claude plugin marketplace update claude-carbon` and `claude plugin update claude-carbon@claude-carbon`, for the installer's clone its own updater. Restart Claude Code afterwards. Installed with Homebrew, it gives `brew upgrade claude-carbon`, the way to update that install. With both installs, as when the status line runs from a clone, only the plugin is updated and the command gives the `git pull` for the clone. You can also re-run the installer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/install.sh | bash
@@ -515,6 +520,8 @@ bash ~/code/claude-carbon/scripts/configure-settings.sh --remove
 ```
 
 (adjust the path if you installed with `CLAUDE_CARBON_DIR`). It takes the status line, the hooks, the `/carbon-*` commands and the mod's copy out of `~/.claude`, and nothing that belongs to another tool: a status line that calls `statusline.sh --segment` stays, and so does any other hook of a group it shared. Your history stays in `~/.claude/claude-carbon/`. To remove everything, delete that folder and the clone afterwards.
+
+With Homebrew: `claude-carbon uninstall`, then `brew uninstall claude-carbon`. Your history stays in `~/.claude/claude-carbon/`.
 
 For the plugin: `claude plugin uninstall claude-carbon@claude-carbon`, then take the `statusLine` entry that names `claude-carbon/statusline.sh` out of `~/.claude/settings.json`: the plugin cannot do it as it goes, and once it is gone that status line prints nothing. A plugin turned off rather than uninstalled keeps drawing it, until you take that entry out. `CLAUDE_CARBON_NO_STATUSLINE=1` keeps the plugin from setting a status line at all. The plugin sets it once: to have it set again after you removed it, delete `~/.claude/claude-carbon/statusline-set`.
 
