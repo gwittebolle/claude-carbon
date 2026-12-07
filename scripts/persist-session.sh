@@ -85,13 +85,48 @@ SUB_FILES=(${CC_SUB_FILES[@]+"${CC_SUB_FILES[@]}"})
 # Current timestamp
 NOW="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || NOW=""
 
+# How many of the session's first messages copy another session's (see "Replayed messages"
+# in portable-lib.sh): -1 until it was looked at. A database that cannot be read skips this
+# turn: the next one counts it, instead of a write that would count the copy.
+SQL_SESSION_ID="${SESSION_ID//$CC_SQ/$CC_SQ$CC_SQ}"
+REPLAY="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COALESCE(replay_n, -1) FROM sessions WHERE session_id='${SQL_SESSION_ID}';" 2>/dev/null)" || exit 0
+case "$REPLAY" in -1) ;; ''|*[!0-9]*) REPLAY=-1 ;; esac
+DEDUP=1
+[ "${CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP:-0}" != "1" ] || DEDUP=0
+SKIP=0
+[ "$DEDUP" = "1" ] && [ "$REPLAY" -gt 0 ] && SKIP="$REPLAY"
+
 # The main transcript and the subagents, read file by file then summed (cc_session_usage):
 # tokens per model, the main transcript's dominant model and its last git branch (feeds
 # /carbon-pr); then one awk for CO2 and cost.
-USAGE="$(cc_session_usage "$FACTORS_FILE" "$PRICES_FILE" "$JSONL_FILE" ${SUB_FILES[@]+"${SUB_FILES[@]}"})" || exit 0
+USAGE="$(CC_REPLAY_SKIP="$SKIP" cc_session_usage "$FACTORS_FILE" "$PRICES_FILE" "$JSONL_FILE" ${SUB_FILES[@]+"${SUB_FILES[@]}"})" || exit 0
 cc_parse_usage "$USAGE"
 MODEL_RAW="$CC_U_MODEL"
 GIT_BRANCH="$CC_U_BRANCH"
+# Not looked at yet: a fork or a resume into this new id is found by its first message among
+# the starts of the other sessions. The copy is left out only while they count it, which the
+# write checks (GUARD). None starting there leaves it to the daily rescan, which settles every
+# session once all the starts are known.
+GUARD="1"
+if [ "$DEDUP" = "1" ] && [ "$REPLAY" = "-1" ]; then
+  if FOUND="$(cc_replay_detect "$DB_PATH" "$SESSION_ID" "$JSONL_FILE" "${CC_U_STARTS%%	*}")"; then
+    REPLAY="${FOUND%%$'\n'*}"
+    GUARD="${FOUND#*$'\n'}"
+    case "$REPLAY" in ''|*[!0-9]*) exit 0 ;; esac
+    if [ "$REPLAY" -gt 0 ]; then
+      USAGE="$(CC_REPLAY_SKIP="$REPLAY" cc_session_usage "$FACTORS_FILE" "$PRICES_FILE" "$JSONL_FILE" ${SUB_FILES[@]+"${SUB_FILES[@]}"})" || exit 0
+      cc_parse_usage "$USAGE"
+      MODEL_RAW="$CC_U_MODEL"
+      GIT_BRANCH="$CC_U_BRANCH"
+    fi
+  else
+    # 1: the database could not be read; 2: nothing to decide yet
+    [ "$?" = "2" ] || exit 0
+  fi
+fi
+# Unknown stays NULL; off, the copy is counted and the row says it was not looked at
+REPLAY_SQL="NULL"
+[ "$DEDUP" = "1" ] && [ "$REPLAY" -ge 0 ] && REPLAY_SQL="$REPLAY"
 
 # Project name = last path segment of cwd
 PROJECT="$(basename "$CURRENT_DIR" 2>/dev/null)" || PROJECT="unknown"
@@ -101,7 +136,6 @@ EXCLUDED=0
 if cc_is_excluded_model "$MODEL_RAW" "$(cc_exclude_regex "$FACTORS_FILE")"; then EXCLUDED=1; fi
 
 # Sanitize strings for SQL
-SQL_SESSION_ID="${SESSION_ID//$CC_SQ/$CC_SQ$CC_SQ}"
 PROJECT="${PROJECT//$CC_SQ/$CC_SQ$CC_SQ}"
 MODEL_RAW="${MODEL_RAW//$CC_SQ/$CC_SQ$CC_SQ}"
 NOW="${NOW//$CC_SQ/$CC_SQ$CC_SQ}"
@@ -113,10 +147,11 @@ GIT_BRANCH="${GIT_BRANCH//$CC_SQ/$CC_SQ$CC_SQ}"
 # (cost = theoretical API list price, source='live'). agents_collected records that every
 # agent transcript was read (see cc_ensure_schema). A frozen row is left as it is: an old
 # session resumed would otherwise rewrite a published figure.
-NOT_FROZEN="NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SQL_SESSION_ID}' AND NOT (${CC_NOT_FROZEN}))"
+NOT_FROZEN="NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SQL_SESSION_ID}' AND NOT (${CC_NOT_FROZEN})) AND (${GUARD})"
 cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$NOT_FROZEN")
-INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) SELECT '${SQL_SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SQL_SESSION_ID}'), '${NOW}'), '${NOW}', 'live', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED} WHERE ${NOT_FROZEN};
+$(cc_starts_sql "$SESSION_ID" "$CC_U_STARTS" "$NOT_FROZEN")
+INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected, replay_n) SELECT '${SQL_SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SQL_SESSION_ID}'), '${NOW}'), '${NOW}', 'live', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED}, ${REPLAY_SQL} WHERE ${NOT_FROZEN};
 COMMIT;" >/dev/null 2>&1 || true
 
 # The history the mod's /carbon-panel pane draws, refreshed with this session's new total.
