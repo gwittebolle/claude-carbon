@@ -8,7 +8,8 @@ Forking a session, or resuming it into a new session id, starts a new transcript
 of the older one's messages (same `message.id` and `requestId`, new `uuid`s, at its head). The
 per-file dedup could not see them, so both sessions counted them. How much that added depends
 on how often sessions are forked: about a fifth of the CO2 on a database where 15% of the
-sessions were forks, 0.2% on one where that is rare. Found and first fixed by lkndl in #104.
+sessions were forks, 50 g out of 608 kg on one where that is rare. Found and first fixed by
+lkndl in #104.
 
 Each session now records where its transcript starts (`session_starts`: its first assistant
 message, and the first one after each compaction, a few rows per session) and how many of its
