@@ -41,9 +41,11 @@ body:
     attributes:
       label: Install method
       options:
-        - curl install.sh
-        - npx claude-carbon
         - plugin marketplace
+        - Homebrew
+        - curl install.sh
+        - PowerShell install.ps1
+        - npx claude-carbon
         - other / not sure
     validations:
       required: true

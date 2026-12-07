@@ -3,8 +3,9 @@
 ## Supported versions
 
 Only the latest release is supported. The installer and `npx claude-carbon`
-always fetch the latest version, and `/carbon-update` brings existing installs
-up to date, so there is no reason to run an older one.
+always fetch the latest version, `/carbon-update` brings existing installs
+up to date and `brew upgrade claude-carbon` a Homebrew one, so there is no
+reason to run an older one.
 
 ## What is in scope
 

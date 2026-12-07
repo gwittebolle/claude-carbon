@@ -8,8 +8,10 @@ The plugin stays the install for every system. The block under it, now "Without 
 gives one command per system: Homebrew on macOS (the formula is in Homebrew's core repository
 since 1.21.0), the `curl` installer on Linux and WSL 2, the PowerShell installer on Windows.
 `npx claude-carbon` is no longer listed, nor the npm badge; the npm package still runs the
-same installer. The update, uninstall and ccstatusline sections give the Homebrew command or
-path. No factor, price or computed figure changes.
+same installer. The update, uninstall, mod and ccstatusline sections give the Homebrew command
+or path, and say a Homebrew install gets no update hint (`brew outdated` lists it). The bug
+report form offers Homebrew and the PowerShell installer as install methods. No factor, price
+or computed figure changes.
 
 ## 2026-11-30
 
