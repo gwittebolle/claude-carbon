@@ -7,7 +7,8 @@
 The plugin stays the install for every system. The block under it, now "Without the plugin",
 gives one command per system: Homebrew on macOS (the formula is in Homebrew's core repository
 since 1.21.0), the `curl` installer on Linux and WSL 2, the PowerShell installer on Windows.
-`npx claude-carbon` is no longer listed; the npm package still runs the same installer. The
+`npx claude-carbon` is no longer listed, nor the npm badge; the npm package still runs the
+same installer. The
 update, uninstall and ccstatusline sections give the Homebrew command or path. No factor,
 price or computed figure changes.
 
