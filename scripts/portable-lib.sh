@@ -664,6 +664,14 @@ CC_AGENTS_COLLECTED=2
 # is the agent's last message: the report moves the agent only once its session's row
 # was written after it (ended_at), so that the row holds it.
 CC_AGENT_USAGE_DDL="CREATE TABLE IF NOT EXISTS agent_usage (session_id TEXT NOT NULL, agent_id TEXT NOT NULL, repo TEXT NOT NULL, git_branch TEXT NOT NULL, worktree TEXT NOT NULL DEFAULT '', how TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER DEFAULT 0, cache_creation_tokens INTEGER DEFAULT 0, cache_creation_1h_tokens INTEGER DEFAULT 0, cache_read_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cost_usd REAL DEFAULT 0, co2_grams REAL DEFAULT 0, last_ts TEXT DEFAULT '', seen_at TEXT, PRIMARY KEY (session_id, agent_id, model));"
+# session_starts: where each session's main transcript starts, for finding a fork or a resume
+# into a new id (see "Replayed messages" below): the key (message.id|requestId) of its first
+# assistant message (pos 0) and of the first one after each compaction (pos 1, 2...). A few
+# rows per session. sessions.replay_n: how many of the session's first assistant messages
+# copy another session's, which counts them; NULL until that was looked at. A start key
+# another session also has, once recorded, puts a session settled at 0 back to NULL (the
+# trigger), so the rescan looks at it again: it may be a copy found late.
+CC_SESSION_STARTS_DDL="CREATE TABLE IF NOT EXISTS session_starts (start_key TEXT NOT NULL, session_id TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (start_key, session_id)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS idx_session_starts_session ON session_starts(session_id); CREATE TRIGGER IF NOT EXISTS session_starts_shared AFTER INSERT ON session_starts BEGIN UPDATE sessions SET replay_n = NULL WHERE replay_n = 0 AND COALESCE(frozen, 0) = 0 AND session_id <> NEW.session_id AND session_id IN (SELECT session_id FROM session_starts WHERE start_key = NEW.start_key); END;"
 CC_SESSION_MODELS_DDL="CREATE TABLE IF NOT EXISTS session_models (session_id TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER DEFAULT 0, cache_creation_tokens INTEGER DEFAULT 0, cache_creation_1h_tokens INTEGER DEFAULT 0, cache_read_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cost_usd REAL DEFAULT 0, co2_grams REAL DEFAULT 0, PRIMARY KEY (session_id, model));"
 # frozen = 1 marks a row nothing rewrites: no rebuild, no recompute, no Stop hook (a
 # resumed session). For figures already published; nothing in the tool sets it. Any value
@@ -672,16 +680,16 @@ CC_SESSION_MODELS_DDL="CREATE TABLE IF NOT EXISTS session_models (session_id TEX
 CC_NOT_FROZEN="COALESCE(frozen, 0) = 0"
 cc_ensure_schema() {
   local db="$1" probe col
-  probe="$(cc_sql -cmd ".timeout 5000" "$db" "SELECT (SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name IN ('cache_read_tokens','cache_creation_tokens','methodology_version','excluded','git_branch','cache_creation_1h_tokens','output_context_sum','agents_collected','frozen')) || '|' || (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('session_models', 'agent_usage'));" 2>/dev/null)" || probe=""
-  [ "$probe" = "9|2" ] && return 0
+  probe="$(cc_sql -cmd ".timeout 5000" "$db" "SELECT (SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name IN ('cache_read_tokens','cache_creation_tokens','methodology_version','excluded','git_branch','cache_creation_1h_tokens','output_context_sum','agents_collected','frozen','replay_n')) || '|' || (SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'trigger') AND name IN ('session_models', 'agent_usage', 'session_starts', 'session_starts_shared'));" 2>/dev/null)" || probe=""
+  [ "$probe" = "10|4" ] && return 0
   for col in "cache_read_tokens INTEGER DEFAULT 0" "cache_creation_tokens INTEGER DEFAULT 0" \
              "methodology_version INTEGER DEFAULT 1" "excluded INTEGER DEFAULT 0" \
              "git_branch TEXT DEFAULT ''" "cache_creation_1h_tokens INTEGER DEFAULT 0" \
              "output_context_sum INTEGER DEFAULT 0" "agents_collected INTEGER DEFAULT 0" \
-             "frozen INTEGER DEFAULT 0"; do
+             "frozen INTEGER DEFAULT 0" "replay_n INTEGER"; do
     sqlite3 -cmd ".timeout 5000" "$db" "ALTER TABLE sessions ADD COLUMN ${col};" >/dev/null 2>&1 || true
   done
-  sqlite3 -cmd ".timeout 5000" "$db" "$CC_SESSION_MODELS_DDL $CC_AGENT_USAGE_DDL" >/dev/null 2>&1 || true
+  sqlite3 -cmd ".timeout 5000" "$db" "$CC_SESSION_MODELS_DDL $CC_AGENT_USAGE_DDL $CC_SESSION_STARTS_DDL" >/dev/null 2>&1 || true
 }
 
 # cc_collect_subagents <session-dir>: the session's subagent transcripts into the
@@ -862,11 +870,16 @@ cc_is_excluded_model() {
 #   {f, bad, main, dom, b, t0, t1, m: [[model, input, cache write, cache write 1h,
 #                                        cache read, output, output x context], ...]}
 # (bad: lines that did not parse, raw reading only; t0, t1: first and last timestamps).
+# The main transcript's line also has ks, its start keys (see "Replayed messages"), and sk,
+# the tokens of the messages left out as replayed: $skipn, when above 0, leaves out its
+# first $skipn assistant messages (distinct keys, in the order they first appear).
 #
 # Merge (CC_JQ_MERGE_USAGE): the file lines, on stdin, summed per model, priced, and
 # printed as the lines below, all tab-separated:
 #   X  <exclude regex>
 #   S  <main dominant model> <git branch> <first ts (main)> <last ts (all files)>
+#   P  <start key>...   the main transcript's start keys, first one first (when it has any)
+#   D  <tokens>   the replayed messages left out (input + cache write + cache read + output)
 #   M  <model> <input> <cache write> <cache write 1h> <cache read> <output> <output x context>
 #      <fin> <fout> <crf> <pin> <pout> <cwm> <cwm1h> <crm>
 # Both programs stay inline (a .jq file checked out with CRLF by Git for Windows is refused
@@ -877,6 +890,7 @@ def dom: map(.model) | map(select(length > 0))
          | if length == 0 then "claude-sonnet" else group_by(.) | sort_by(-length) | first | first end;
 def lines: if $raw then (inputs | if test("^[ \t\r]*$") then empty else (try fromjson catch {cc_bad: true}) end)
             else inputs end;
+def ck: (.id | tostring) + "|" + (.rid | tostring);
 [ lines | input_filename as $fn
   | if type != "object" then empty
     elif .cc_bad == true then { fn: $fn, bad: true }
@@ -890,16 +904,24 @@ def lines: if $raw then (inputs | if test("^[ \t\r]*$") then empty else (try fro
         cw1h: (.message.usage.cache_creation.ephemeral_1h_input_tokens? | n),
         cr: (.message.usage.cache_read_input_tokens | n),
         out: (.message.usage.output_tokens | n) }
+    elif $fn == $main and .type == "system" and .subtype == "compact_boundary" then
+      { fn: $fn, cb: true, b: (.gitBranch | if type == "string" then . else "" end) }
     elif $fn == $main and (.gitBranch | type) == "string" and (.gitBranch | length) > 0 then
       { fn: $fn, b: .gitBranch }
     else empty end ]
 | group_by(.fn)[]
 | .[0].fn as $file
 | [.[] | select(.u == true)] as $all
+| ( if $file == $main and $skipn > 0
+    then reduce ($all[] | select(.id != null and .rid != null) | ck) as $k
+           ({n: 0, s: {}}; if .s[$k] or .n >= $skipn then . else (.s[$k] = true | .n += 1) end)
+         | .s
+    else {} end ) as $skip
 | ( ($all | map(select(.id != null and .rid != null))
-          | reduce .[] as $m ({}; .[($m.id | tostring) + "|" + ($m.rid | tostring)] = $m)
+          | reduce .[] as $m ({}; .[$m | ck] = $m)
           | [.[]])
-    + ($all | map(select(.id == null or .rid == null))) ) as $d
+    + ($all | map(select(.id == null or .rid == null))) ) as $d0
+| [ $d0[] | select(.id == null or .rid == null or ($skip[ck] | not)) ] as $d
 | ($d | dom) as $dm
 | ($d | map(.ts) | map(select(length > 0)) | sort) as $ts
 | { f: $file,
@@ -912,6 +934,15 @@ def lines: if $raw then (inputs | if test("^[ \t\r]*$") then empty else (try fro
     m: [ $d | map(if .model == "" then .model = $dm else . end) | group_by(.model)[]
          | [ .[0].model, (map(.it) | add), (map(.cw) | add), (map(.cw1h) | add),
              (map(.cr) | add), (map(.out) | add), (map(.out * (.it + .cw + .cr)) | add) ] ] }
+  + ( if $file == $main
+      then { ks: ( reduce (.[] | select(.cb == true or (.u == true and .id != null and .rid != null))) as $e
+                     ({a: true, k: []};
+                      if $e.cb == true then .a = true
+                      elif .a then (.k += [$e | ck] | .a = false)
+                      else . end)
+                   | .k ),
+             sk: ([ $d0[] | select(.id != null and .rid != null and $skip[ck]) | .it + .cw + .cr + .out ] | add // 0) }
+      else {} end )
 '
 CC_JQ_MERGE_USAGE='
 [inputs] as $files
@@ -919,6 +950,8 @@ CC_JQ_MERGE_USAGE='
 | (["X", ($f[0].exclude_models // [] | join("|"))] | @tsv),
   (["S", ($mf.dom // "claude-sonnet"), ($mf.b // ""), ($mf.t0 // ""),
     ([$files[].t1 | select(length > 0)] | sort | last // "")] | @tsv),
+  ( if (($mf.ks // []) | length) > 0 then (["P"] + $mf.ks) | @tsv else empty end ),
+  ( if ($mf.sk // 0) > 0 then ["D", $mf.sk] | @tsv else empty end ),
   ( [$files[].m[]] | group_by(.[0])[]
     | { model: .[0][0], it: (map(.[1]) | add), cw: (map(.[2]) | add), cw1h: (map(.[3]) | add),
         cr: (map(.[4]) | add), out: (map(.[5]) | add), octx: (map(.[6]) | add) }
@@ -960,7 +993,9 @@ END {
 '
 
 # cc_session_usage <factors.json> <prices.json> <main.jsonl> [subagent.jsonl…]
-# Prints the S line, one R line per model and the T line (see above). Fails when the
+# Prints the S line, the P and D lines when there are any, one R line per model and the T
+# line (see above). CC_REPLAY_SKIP=<n> leaves out the main transcript's first n assistant
+# messages, the ones it replays from an older session (see "Replayed messages"). Fails when the
 # transcripts cannot be read at all. A subagent transcript already gone or unreadable when
 # this function starts is left out; one that disappears after that, before or while jq
 # reads it, fails the pass (exit 1), and the session keeps its previous row.
@@ -988,9 +1023,9 @@ END {
 # what CC_JQ_FILE_USAGE puts in a file line, or to how cc_usage_read reads a file, needs
 # a new CC_USAGE_CACHE_VERSION (tests/run-usage-cache-tests.sh keeps the history).
 CC_JQ_ARGV_MAX=16000
-CC_USAGE_CACHE_VERSION=1
+CC_USAGE_CACHE_VERSION=2
 cc_session_usage() {
-  local factors="$1" prices="$2" main="$3" raw_out line tag model rest exre="" rows="" s_line="" f
+  local factors="$1" prices="$2" main="$3" raw_out line tag model rest exre="" rows="" s_line="" p_line="" d_line="" f
   local LC_ALL=C dir sid base mainrel cachefile="" joined="" kept="" hits="" misses=""
   local fresh="" newlines="" changed=0 attempt
   local agents=() toread=()
@@ -1068,6 +1103,8 @@ EOF
     case "$tag" in
       X) exre="${line#X	}" ;;
       S) s_line="$line" ;;
+      P) p_line="$line" ;;
+      D) d_line="$line" ;;
       M)
         rest="${line#M	}"
         model="${rest%%	*}"
@@ -1084,6 +1121,8 @@ EOF
 $raw_out
 EOF
   printf '%s\n' "$s_line"
+  [ -z "$p_line" ] || printf '%s\n' "$p_line"
+  [ -z "$d_line" ] || printf '%s\n' "$d_line"
   printf '%s' "$rows" | LC_ALL=C awk "$CC_AWK_PRICE"
 }
 
@@ -1098,13 +1137,15 @@ EOF
 # files around one with a line that did not parse are read again alone, so only the cut
 # line is lost. Fails when a batch cannot be read at all.
 cc_usage_read() {
-  local base="$1" mainrel="$2" LC_ALL=C budget size len i part bad redo f all=""
+  local base="$1" mainrel="$2" LC_ALL=C budget size len i part bad redo f all="" skipn="${CC_REPLAY_SKIP:-0}"
   local rels=() batch=()
   shift 2
   rels=("$@")
+  # The replayed messages to leave out of the main transcript (see "Replayed messages")
+  case "$skipn" in ''|*[!0-9]*) skipn=0 ;; esac
   # Bytes left for the paths, each with its terminating NUL, once the program and the other
   # arguments are counted (LC_ALL=C: ${#} counts bytes)
-  budget=$((CC_JQ_ARGV_MAX - ${#CC_JQ_FILE_USAGE} - ${#mainrel} - 64))
+  budget=$((CC_JQ_ARGV_MAX - ${#CC_JQ_FILE_USAGE} - ${#mainrel} - ${#skipn} - 96))
   i=0
   size=0
   while [ "$i" -le "${#rels[@]}" ]; do
@@ -1121,9 +1162,9 @@ cc_usage_read() {
     fi
     [ "${#batch[@]}" -gt 0 ] || continue
     # Read the batch: strict, then raw, then the files around a line that did not parse
-    part="$(cd "$base" && jq -n -c --arg main "$mainrel" --argjson raw false "$CC_JQ_FILE_USAGE" "${batch[@]}" 2>/dev/null)" \
+    part="$(cd "$base" && jq -n -c --arg main "$mainrel" --argjson raw false --argjson skipn "$skipn" "$CC_JQ_FILE_USAGE" "${batch[@]}" 2>/dev/null)" \
       || {
-        part="$(cd "$base" && jq -n -c -R --arg main "$mainrel" --argjson raw true "$CC_JQ_FILE_USAGE" "${batch[@]}" 2>/dev/null)" \
+        part="$(cd "$base" && jq -n -c -R --arg main "$mainrel" --argjson raw true --argjson skipn "$skipn" "$CC_JQ_FILE_USAGE" "${batch[@]}" 2>/dev/null)" \
           || return 1
         part="${part//$'\r'/}"
         bad="$(printf '%s\n' "$part" | jq -r 'select(.bad > 0) | .f' 2>/dev/null)" || return 1
@@ -1134,7 +1175,7 @@ cc_usage_read() {
             [ -n "$f" ] || continue
             part="$(printf '%s\n' "$part" | grep -vF "{\"f\":\"${f}\"," || true)"
             part="${part}
-$(cd "$base" && jq -n -c -R --arg main "$mainrel" --argjson raw true "$CC_JQ_FILE_USAGE" "$f" 2>/dev/null)" \
+$(cd "$base" && jq -n -c -R --arg main "$mainrel" --argjson raw true --argjson skipn "$skipn" "$CC_JQ_FILE_USAGE" "$f" 2>/dev/null)" \
               || return 1
           done <<EOF
 $redo
@@ -1315,6 +1356,7 @@ EOF
 # cc_parse_usage <usage output>: sets, in the caller's shell:
 #   CC_U_MODEL CC_U_BRANCH CC_U_FIRST_TS CC_U_LAST_TS   (from the S line)
 #   CC_U_IN CC_U_CW CC_U_CW1H CC_U_CR CC_U_OUT CC_U_OCTX CC_U_CO2 CC_U_COST   (the T line)
+#   CC_U_STARTS (the start keys, tab-separated, first one first) CC_U_SKIPPED (the D line)
 # The S line is split by hand: `read` collapses consecutive tabs, and an empty branch
 # or timestamp must stay in its column.
 # shellcheck disable=SC2034 # the CC_U_* globals are this function's output, read by the caller
@@ -1322,8 +1364,14 @@ cc_parse_usage() {
   local line rest
   CC_U_MODEL="claude-sonnet"; CC_U_BRANCH=""; CC_U_FIRST_TS=""; CC_U_LAST_TS=""
   CC_U_IN=0; CC_U_CW=0; CC_U_CW1H=0; CC_U_CR=0; CC_U_OUT=0; CC_U_OCTX=0; CC_U_CO2=0; CC_U_COST=0
+  CC_U_STARTS=""; CC_U_SKIPPED=0
   while IFS= read -r line; do
     case "$line" in
+      "P	"*) CC_U_STARTS="${line#P	}" ;;
+      "D	"*)
+        CC_U_SKIPPED="${line#D	}"
+        case "$CC_U_SKIPPED" in ''|*[!0-9]*) CC_U_SKIPPED=0 ;; esac
+        ;;
       "S	"*)
         rest="${line#S	}"
         CC_U_MODEL="${rest%%	*}";    rest="${rest#*	}"
@@ -1340,6 +1388,146 @@ EOF
 $1
 EOF
   [ -n "$CC_U_MODEL" ] || CC_U_MODEL="claude-sonnet"
+}
+
+# ── Replayed messages ──────────────────────────────────────────────────────
+# Forking a session, or resuming it into a new session id, starts a new transcript with a
+# copy of the other's messages: the same message.id and requestId, the same timestamps, new
+# uuids, in the same order, at the head of the new file. The per-file dedup cannot see them,
+# so both sessions counted them. A session's replay_n is how many of its first assistant
+# messages (distinct keys, in the order they first appear) are such a copy: they are left
+# out of it (CC_REPLAY_SKIP), and another session counts them.
+#
+# The copy starts where the other transcript starts, or after one of its compactions, so a
+# session is looked for by its first key among the start keys of the others (session_starts).
+# What is stored is a few start keys and one number per session, whatever its length.
+#
+# The rule that keeps every message counted: a session leaves a message out only while
+# another session counts it, checked when its row is written. A candidate counts the
+# messages of its transcript past its own replay_n. A frozen one is never relied on: its row
+# holds what it held when frozen, not what its transcript got since. Nor an excluded one: the
+# reports leave it out. cc_replay_detect reads, from both transcripts, the run of keys
+# the two share from where the candidate holds this session's first key, keeps the part
+# the candidate counts, and gives the longest prefix the candidates cover together (a fork
+# of a fork is covered by the fork and the first session). It also gives a guard, an SQL
+# condition the writer adds to its write: the candidates have not left out more since. Of
+# two sessions deciding at once, the second sees the first's replay_n and keeps the copy.
+# Whoever is recorded later leaves the copy out: the rescan settles the newest first.
+# A session whose other transcript was purged before it was looked at keeps the copy:
+# nothing is left to compare it with.
+# CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP=1 turns it off: nothing is left out or looked for.
+
+# cc_ordered_keys <transcript>: the keys (message.id|requestId) of its assistant messages with
+# usage, each once, in the order they first appear: the order CC_JQ_FILE_USAGE skips in.
+cc_ordered_keys() {
+  jq -Rrn 'inputs | fromjson? | select(type == "object" and .type == "assistant" and (.message | type) == "object" and .message.usage != null and .message.id != null and .requestId != null) | (.message.id | tostring) + "|" + (.requestId | tostring)' "$1" 2>/dev/null \
+    | tr -d '\r' | awk 'length($0) > 0 && !seen[$0]++'
+}
+
+# cc_start_keys <main transcript>: its start keys, tab-separated, as CC_JQ_FILE_USAGE gives
+# them (ks): the first assistant message's key and the first one after each compaction. One
+# grep finds the compactions (the transcript's single full read); jq reads only the head of
+# the transcript, then the 1,000 lines after each compaction, which sed cuts out. A
+# compaction found where there is none (an object that embeds one) adds a start key: a
+# candidate more, never a copy, which both transcripts confirm.
+cc_start_keys() {
+  local f="$1" jqk b k out
+  jqk='inputs | fromjson? | select(type == "object" and .type == "assistant" and (.message | type) == "object" and .message.usage != null and .message.id != null and .requestId != null) | (.message.id | tostring) + "|" + (.requestId | tostring)'
+  # --unbuffered and head: jq stops at the first message (first() does not, through fromjson?, in jq 1.6)
+  out="$({ jq --unbuffered -Rrn "$jqk" "$f" 2>/dev/null | head -n 1 | tr -d '\r'; } || true)"
+  [ -n "$out" ] || return 0
+  # LC_ALL=C: an ASCII pattern, and a multibyte locale slows grep down
+  for b in $(LC_ALL=C grep -n -F '"subtype":"compact_boundary"' "$f" 2>/dev/null | cut -d: -f1 | uniq || true); do
+    case "$b" in ''|*[!0-9]*) continue ;; esac
+    k="$({ LC_ALL=C sed -n "$((b + 1)),$((b + 1000))p;$((b + 1000))q" "$f" 2>/dev/null | jq --unbuffered -Rrn "$jqk" 2>/dev/null | head -n 1 | tr -d '\r'; } || true)"
+    [ -n "$k" ] || continue
+    case "	${out}	" in *"	${k}	"*) ;; *) out="${out}	${k}" ;; esac
+  done
+  printf '%s\n' "$out"
+}
+
+# cc_birth <file>: when the file was created, in epoch seconds, 0 where the system does not say.
+cc_birth() {
+  local b
+  if [ "$CC_OS" = "darwin" ]; then b="$(stat -f %B "$1" 2>/dev/null)"; else b="$(stat -c %W "$1" 2>/dev/null)"; fi
+  case "$b" in ''|*[!0-9]*) b=0 ;; esac
+  printf '%s\n' "$b"
+}
+
+# cc_replay_detect <db> <session id> <main transcript> <its first key>: prints two lines, how
+# many of its first messages other sessions count (0 when none), then the guard to add to the
+# write that stores it. Returns 2 when no other session starts with that key, or none of
+# those that do still has its transcript (nothing to decide yet), 1 when the database cannot
+# be read. CC_REPLAY_TIMEOUT (ms, default 2000) bounds the wait on a lock.
+cc_replay_detect() {
+  local db="$1" sid="$2" main="$3" k0="$4" rows cid rep cf f cands="" mykeys line projects spec="" out
+  [ -n "$k0" ] || return 2
+  rows="$(cc_sql -readonly -cmd ".timeout ${CC_REPLAY_TIMEOUT:-2000}" "$db" "SELECT DISTINCT s.session_id || '|' || COALESCE(s.replay_n, 0) FROM session_starts st JOIN sessions s ON s.session_id = st.session_id WHERE st.start_key = $(cc_sql_quote "$k0") AND st.session_id <> $(cc_sql_quote "$sid") AND COALESCE(s.frozen, 0) = 0 AND COALESCE(s.excluded, 0) = 0;" 2>/dev/null)" || return 1
+  [ -n "$rows" ] || return 2
+  projects="$(dirname "$(dirname "$main")")"
+  # The candidates that still have their transcript, before reading anything
+  while IFS='|' read -r cid rep; do
+    case "$cid" in ''|*[!A-Za-z0-9-]*) continue ;; esac
+    case "$rep" in ''|*[!0-9]*) continue ;; esac
+    cf=""
+    for f in "$projects"/*/"$cid".jsonl; do
+      [ -f "$f" ] && { cf="$f"; break; }
+    done
+    [ -n "$cf" ] || continue
+    cands="${cands}${cid}|${rep}|${cf}
+"
+  done <<EOF
+$rows
+EOF
+  [ -n "$cands" ] || return 2
+  mykeys="$(cc_ordered_keys "$main")" || mykeys=""
+  [ -n "$mykeys" ] || return 2
+  # Each candidate covers this session's messages lo..r: the run they share, from where the
+  # candidate holds this session's first key (p), minus the part the candidate leaves out
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    cid="${line%%|*}"; rep="${line#*|}"; rep="${rep%%|*}"; cf="${line#*|*|}"
+    out="$( { printf '%s\n' "$mykeys"; printf '\t--other--\n'; cc_ordered_keys "$cf"; } | awk -v rep="$rep" '
+      $0 == "\t--other--" { o = 1; next }
+      !o { m[++a] = $0; next }
+      { c[++b] = $0; if (!p && $0 == m[1]) p = b }
+      END {
+        r = 0
+        if (p) while (r < a && p + r <= b && m[r + 1] == c[p + r]) r++
+        lo = rep - p + 2; if (lo < 1) lo = 1
+        if (p && r >= lo) print lo, r
+      }')" || out=""
+    [ -n "$out" ] && spec="${spec}${out} ${cid} ${rep}
+"
+  done <<EOF
+$cands
+EOF
+  # The longest prefix 1..n the intervals cover together, and the candidates it relies on
+  printf '%s' "$spec" | awk -v q="'" '
+    { lo[NR] = $1; hi[NR] = $2; id[NR] = $3; rp[NR] = $4 }
+    END {
+      n = 0
+      do { moved = 0; for (i = 1; i <= NR; i++) if (lo[i] <= n + 1 && hi[i] > n) { n = hi[i]; moved = 1 } } while (moved)
+      g = "1"
+      for (i = 1; i <= NR; i++) if (n > 0 && lo[i] <= n)
+        g = g " AND COALESCE((SELECT replay_n FROM sessions WHERE session_id = " q id[i] q "), 0) <= " rp[i]
+      print n; print g
+    }'
+}
+
+# cc_starts_sql <session id> <start keys, tab-separated, first one first> [condition]: the
+# statements that record them (session_starts), each only when the condition holds.
+cc_starts_sql() {
+  local sid pos=0 k cond="${3:-1}"
+  [ -n "$2" ] || return 0
+  sid="$(cc_sql_quote "$1")"
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    printf 'INSERT OR IGNORE INTO session_starts (start_key, session_id, pos) SELECT %s, %s, %s WHERE (%s);\n' "$(cc_sql_quote "$k")" "$sid" "$pos" "$cond"
+    pos=$((pos + 1))
+  done <<EOF
+$(printf '%s\n' "$2" | tr '\t' '\n')
+EOF
 }
 
 # ── An agent's branch (agent-stop.sh) ──────────────────────────────────────

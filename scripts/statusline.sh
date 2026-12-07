@@ -93,11 +93,15 @@ if [ -n "$SESSION_ID" ] && [ -f "$DB_PATH" ] && command -v sqlite3 >/dev/null 2>
     SL_CACHE="$(dirname "$DB_PATH")/statusline-cache"
     SL_NOW="$(date +%s 2>/dev/null || echo 0)"
     SL_SIZE="$(wc -c < "$TRANSCRIPT_PATH" 2>/dev/null | tr -d ' \r' || true)"
-    SL_SID=""; SL_AT=""; SL_LEN=""; SL_CO2=""
+    SL_SID=""; SL_AT=""; SL_LEN=""; SL_CO2=""; SL_REP=""
     if [ -f "$SL_CACHE" ]; then
-      IFS="$(printf '\t')" read -r SL_SID SL_AT SL_LEN SL_CO2 < "$SL_CACHE" 2>/dev/null || true
+      IFS="$(printf '\t')" read -r SL_SID SL_AT SL_LEN SL_CO2 SL_REP < "$SL_CACHE" 2>/dev/null || true
     fi
     SL_CO2="${SL_CO2%"$(printf '\r')"}"
+    SL_REP="${SL_REP%"$(printf '\r')"}"
+    # The copy a fork's first turn replays (see below), kept for the session: -1 for none
+    [ "$SL_SID" = "$SESSION_ID" ] || SL_REP=""
+    case "$SL_REP" in -1) ;; ''|*[!0-9]*) SL_REP="" ;; esac
     case "${SL_AT}${SL_LEN}${SL_CO2}${SL_SIZE}" in ''|*[!0-9]*) SL_AT="" ;; esac
     if [ -n "$SL_AT" ] && [ "$SL_SID" = "$SESSION_ID" ] && [ "$SL_LEN" = "$SL_SIZE" ] \
       && [ $((SL_NOW - SL_AT)) -ge 0 ] && [ $((SL_NOW - SL_AT)) -lt 10 ]; then
@@ -105,12 +109,30 @@ if [ -n "$SESSION_ID" ] && [ -f "$DB_PATH" ] && command -v sqlite3 >/dev/null 2>
     else
       cc_collect_subagents "$(dirname "$TRANSCRIPT_PATH")/${SESSION_ID}/subagents"
       SUB_FILES=(${CC_SUB_FILES[@]+"${CC_SUB_FILES[@]}"})
-      if USAGE="$(cc_session_usage "$FACTORS_FILE" "$PRICES_FILE" "$TRANSCRIPT_PATH" ${SUB_FILES[@]+"${SUB_FILES[@]}"})"; then
+      # The copy already found for this session is left out from the first read
+      SL_SKIP=0
+      [ "${CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP:-0}" != "1" ] && [ "${SL_REP:--1}" -gt 0 ] && SL_SKIP="$SL_REP"
+      if USAGE="$(CC_REPLAY_SKIP="$SL_SKIP" cc_session_usage "$FACTORS_FILE" "$PRICES_FILE" "$TRANSCRIPT_PATH" ${SUB_FILES[@]+"${SUB_FILES[@]}"})"; then
         cc_parse_usage "$USAGE"
+        # A fork's first turn leaves out the copy other sessions count, as its row will
+        # (read-only; see "Replayed messages" in portable-lib.sh). Looked for once a session.
+        if [ "${CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP:-0}" != "1" ]; then
+          if [ -z "$SL_REP" ]; then
+            if SL_FOUND="$(CC_REPLAY_TIMEOUT=300 cc_replay_detect "$DB_PATH" "$SESSION_ID" "$TRANSCRIPT_PATH" "${CC_U_STARTS%%	*}")"; then
+              SL_REP="${SL_FOUND%%$'\n'*}"
+              case "$SL_REP" in ''|*[!0-9]*) SL_REP=-1 ;; esac
+            elif [ "$?" = "2" ]; then
+              SL_REP=-1
+            fi
+          fi
+          if [ "$SL_SKIP" = "0" ] && [ "${SL_REP:--1}" -gt 0 ] && USAGE="$(CC_REPLAY_SKIP="$SL_REP" cc_session_usage "$FACTORS_FILE" "$PRICES_FILE" "$TRANSCRIPT_PATH" ${SUB_FILES[@]+"${SUB_FILES[@]}"})"; then
+            cc_parse_usage "$USAGE"
+          fi
+        fi
         CO2_G="$(printf '%s\n' "$CC_U_CO2" | LC_ALL=C awk '{printf "%.0f", $1}')"
         case "$CO2_G" in ''|*[!0-9]*) CO2_G="" ;; esac
         if [ -n "$CO2_G" ]; then
-          { printf '%s\t%s\t%s\t%s\n' "$SESSION_ID" "$SL_NOW" "$SL_SIZE" "$CO2_G" > "${SL_CACHE}.tmp.$$" \
+          { printf '%s\t%s\t%s\t%s\t%s\n' "$SESSION_ID" "$SL_NOW" "$SL_SIZE" "$CO2_G" "$SL_REP" > "${SL_CACHE}.tmp.$$" \
               && mv -f "${SL_CACHE}.tmp.$$" "$SL_CACHE"; } 2>/dev/null || rm -f "${SL_CACHE}.tmp.$$" 2>/dev/null || true
         fi
       fi

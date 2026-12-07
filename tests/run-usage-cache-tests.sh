@@ -65,7 +65,8 @@ check() {
 # re-reads of cc_redo_neighbours) feed it, in the shape CC_AWK_USAGE_ENTRIES writes and
 # CC_AWK_USAGE_CACHE reads. Change any of them and old entries would merge with new ones:
 # add a line below with a new version, set CC_USAGE_CACHE_VERSION to it, never edit a line.
-HISTORY="1:2091254546"
+HISTORY="1:2091254546
+2:186290264"
 FINGERPRINT="$( { printf '%s' "$CC_JQ_FILE_USAGE" "$CC_AWK_USAGE_ENTRIES" "$CC_AWK_USAGE_CACHE"
                   awk '/^cc_usage_read\(\) \{/,/^}/ { print } /^cc_redo_neighbours\(\) \{/,/^}/ { print }' "${REPO_DIR}/scripts/portable-lib.sh"
                 } | tr -d '\r' | cksum | awk '{ print $1 }')"

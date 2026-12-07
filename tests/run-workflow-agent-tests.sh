@@ -81,12 +81,14 @@ q() { sqlite3 "$DB" "$1" 2>/dev/null; }
 tokens() { q "SELECT input_tokens||'|'||cache_read_tokens||'|'||output_tokens FROM sessions WHERE session_id='$1';"; }
 
 # A session: one Sonnet message in the main transcript; a workflow agent on Opus with
-# a streaming snapshot (deduplicated), and a journal that must not be read.
+# a streaming snapshot (deduplicated), and a journal that must not be read. Its message ids
+# are its own: two sessions sharing their first message would be a fork of one another
+# (tests/run-replay-tests.sh).
 make_session() {
   local sid="$1" with_workflow="$2"
-  cat > "${PROJ}/${sid}.jsonl" <<'EOF'
+  cat > "${PROJ}/${sid}.jsonl" <<EOF
 {"type":"user","cwd":"/tmp/wfproj","timestamp":"2026-10-15T10:00:00Z","message":{"role":"user","content":"go"}}
-{"type":"assistant","requestId":"r1","timestamp":"2026-10-15T10:00:01Z","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}}
+{"type":"assistant","requestId":"r1-${sid}","timestamp":"2026-10-15T10:00:01Z","message":{"id":"m1-${sid}","model":"claude-sonnet-5-5","usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}}
 EOF
   [ "$with_workflow" = "yes" ] && add_workflow "$sid"
   return 0
@@ -168,7 +170,7 @@ check "late agent: counted by the next rescan" "$WITH" "$(tokens "$S5")"
 # again, same message id and request id). The method before 2026-06-05 summed every line:
 # 2000 in, 200 out. Counted once, it is 1000 in, 100 out.
 make_replayed_session() {
-  local line='{"type":"assistant","requestId":"r1","timestamp":"2026-10-15T10:00:01Z","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}}'
+  local line='{"type":"assistant","requestId":"r1-'"$1"'","timestamp":"2026-10-15T10:00:01Z","message":{"id":"m1-'"$1"'","model":"claude-sonnet-5-5","usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}}'
   printf '%s\n' '{"type":"user","cwd":"/tmp/wfproj","timestamp":"2026-10-15T10:00:00Z","message":{"role":"user","content":"go"}}' "$line" "$line" > "${PROJ}/$1.jsonl"
 }
 # legacy_row <sid> <in> <out> <co2>: the row as that method stored it
@@ -401,7 +403,7 @@ EOF
 # as the older hook writes it from the main transcript alone: 6000|0|300, a new end
 race_script() {
   cat > "${TMPROOT}/race.sh" <<EOF
-printf '%s\\n' '{"type":"assistant","requestId":"r2","timestamp":"2026-10-15T10:05:00Z","message":{"id":"m2","model":"claude-sonnet-5-5","usage":{"input_tokens":5000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":200}}}' >> "${PROJ}/$1.jsonl"
+printf '%s\\n' '{"type":"assistant","requestId":"r2-$1","timestamp":"2026-10-15T10:05:00Z","message":{"id":"m2-$1","model":"claude-sonnet-5-5","usage":{"input_tokens":5000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":200}}}' >> "${PROJ}/$1.jsonl"
 "$(command -v sqlite3)" "$DB" "DELETE FROM session_models WHERE session_id='$1'; INSERT INTO session_models (session_id, model, input_tokens, output_tokens) VALUES ('$1', 'claude-sonnet-5-5', 6000, 300); INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch) VALUES ('$1', 'wfproj', 'claude-sonnet-5-5', 6000, 300, 0, 0, 0.02, 0.4818, '2026-10-15T10:00:00Z', '2099-01-01T00:00:00Z', 'live', 2, 0, '');"
 EOF
 }

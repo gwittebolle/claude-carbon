@@ -150,6 +150,11 @@ jobs:
       - name: Usage cache
         run: bash tests/run-usage-cache-tests.sh
 
+      # A fork or a resume into a new id copies another session's messages: counted once, by
+      # the Stop hook, the status line and the rescan, never by none.
+      - name: Replayed messages
+        run: bash tests/run-replay-tests.sh
+
   portability:
     name: portability contract
     runs-on: ubuntu-latest
@@ -250,6 +255,10 @@ jobs:
         if: always()
         run: /bin/bash tests/run-usage-cache-tests.sh
 
+      - name: Replayed messages
+        if: always()
+        run: /bin/bash tests/run-replay-tests.sh
+
       - name: Session history export
         if: always()
         run: /bin/bash tests/run-export-tests.sh
@@ -343,6 +352,11 @@ jobs:
         if: always()
         run: bash tests/run-workflow-agent-tests.sh
 
+      # jq 1.6: first() does not stop through fromjson?, which the start keys must not rely on
+      - name: Replayed messages
+        if: always()
+        run: bash tests/run-replay-tests.sh
+
   windows:
     name: windows (git bash)
     runs-on: windows-latest
@@ -433,6 +447,10 @@ jobs:
       - name: Usage cache
         if: always()
         run: bash tests/run-usage-cache-tests.sh
+
+      - name: Replayed messages
+        if: always()
+        run: bash tests/run-replay-tests.sh
 
       - name: Session history export
         if: always()

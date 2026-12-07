@@ -27,6 +27,15 @@ set -euo pipefail
 # exception is a legacy (v1) row, which over-counted: it is rebuilt with fewer tokens, as
 # long as its transcripts are all still there (see legacy_complete). A frozen row is never
 # rewritten, checked again under the write lock.
+#
+# Replayed messages (a fork, or a resume into a new id; see portable-lib.sh): every session
+# with a transcript gets its start keys recorded, a frozen one included (only the keys: its
+# row stays as it is). A session whose replay_n is known is parsed without its copy; a new
+# row leaves out the copy other sessions count, as the Stop hook does. Once all are scanned,
+# the replay pass settles every session not looked at yet, the newest first: 0 when no other
+# session starts where it does, else the copy the others count, and a row that counted it is
+# rebuilt without it while its transcripts still hold at least what it stored (nothing
+# purged); otherwise it keeps its figure and says it counts everything.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/portable-lib.sh
@@ -59,6 +68,12 @@ REBUILT=0
 # The CO2 of the rebuilt legacy rows, as stored and as rebuilt: the gap is said once
 REBUILT_FROM=0
 REBUILT_TO=0
+# The rows rebuilt without the messages they replay from an older session, and their CO2
+DEDUPED=0
+DEDUPED_FROM=0
+DEDUPED_TO=0
+DEDUP=1
+[ "${CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP:-0}" != "1" ] || DEDUP=0
 
 # legacy_complete <main transcript> <session id>: 0 when the session's transcripts still give
 # at least what its legacy row stored. That row summed, over the main transcript and
@@ -114,6 +129,30 @@ take_end() {
   fi
 }
 
+# transcripts_oldest_first: the main transcripts under projects/, the oldest created first
+# (one stat for all), so a new row is recorded after the session it copies and leaves the
+# copy out, not the other way round. Unsorted when stat does not say.
+transcripts_oldest_first() {
+  local list out flavour n
+  list="$(find "${CONFIG_DIR}/projects" -maxdepth 2 -name "*.jsonl" 2>/dev/null)"
+  [ -n "$list" ] || return 0
+  n="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
+  if [ "$CC_OS" = "darwin" ]; then set -- bsd gnu; else set -- gnu bsd; fi
+  for flavour in "$@"; do
+    if [ "$flavour" = "gnu" ]; then
+      out="$(printf '%s\n' "$list" | tr '\n' '\0' | xargs -0 stat -c '%W	%n' 2>/dev/null)" || out=""
+    else
+      out="$(printf '%s\n' "$list" | tr '\n' '\0' | xargs -0 stat -f '%B	%N' 2>/dev/null)" || out=""
+    fi
+    if [ -n "$out" ] && [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = "$n" ] \
+      && printf '%s\n' "$out" | LC_ALL=C awk -F'\t' '$1 !~ /^[0-9]+$/ { bad = 1 } END { exit bad }'; then
+      printf '%s\n' "$out" | LC_ALL=C sort -t "$(printf '\t')" -k1,1n | cut -f2-
+      return 0
+    fi
+  done
+  printf '%s\n' "$list"
+}
+
 # parse_once: parse the current session (JSONL_FILE, SESSION_ID) the first time a repair
 # pass needs it, then reuse the result. Exit 0 when the transcript yielded something.
 parse_once() {
@@ -150,14 +189,33 @@ while IFS= read -r JSONL_FILE; do
   # any parse: a pass writes only if the row still has both when it writes (every Stop
   # hook sets the end to its own time), so a turn an older Stop hook records meanwhile is
   # never overwritten by a parse that did not see it.
-  ROW_SNAP="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COUNT(*) || '|' || MAX(CASE WHEN ${CC_NOT_FROZEN} THEN 0 ELSE 1 END, 0) || '|' || COALESCE(MAX(methodology_version), 1) || '|' || COALESCE(MAX(RTRIM(ended_at, char(13))), '') || '|' || COALESCE(MAX(${TOKENS_SQL}), 0) FROM sessions WHERE session_id='${SESSION_ID}';" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
+  ROW_SNAP="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COUNT(*) || '|' || COALESCE(MAX(replay_n), -1) || '|' || (SELECT COUNT(*) FROM session_starts WHERE session_id='${SESSION_ID}') || '|' || MAX(CASE WHEN ${CC_NOT_FROZEN} THEN 0 ELSE 1 END, 0) || '|' || COALESCE(MAX(methodology_version), 1) || '|' || COALESCE(MAX(RTRIM(ended_at, char(13))), '') || '|' || COALESCE(MAX(${TOKENS_SQL}), 0) FROM sessions WHERE session_id='${SESSION_ID}';" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
   EXISTS="${ROW_SNAP%%|*}"
   ROW_REST="${ROW_SNAP#*|}"
+  ROW_REPLAY="${ROW_REST%%|*}"; ROW_REST="${ROW_REST#*|}"
+  ROW_STARTS="${ROW_REST%%|*}"; ROW_REST="${ROW_REST#*|}"
   ROW_FROZEN="${ROW_REST%%|*}"; ROW_REST="${ROW_REST#*|}"
   ROW_VERSION="${ROW_REST%%|*}"; ROW_REST="${ROW_REST#*|}"
   ROW_END="${ROW_REST%|*}"
   ROW_TOKENS="${ROW_SNAP##*|}"
-  case "$EXISTS$ROW_TOKENS$ROW_FROZEN$ROW_VERSION" in ''|*[!0-9]*) ERRORS=$((ERRORS + 1)); continue ;; esac
+  case "$EXISTS$ROW_TOKENS$ROW_FROZEN$ROW_VERSION$ROW_STARTS" in ''|*[!0-9]*) ERRORS=$((ERRORS + 1)); continue ;; esac
+  case "$ROW_REPLAY" in -1) ;; ''|*[!0-9]*) ROW_REPLAY=-1 ;; esac
+  # The start keys of a row that has none yet (recorded before they were kept), a frozen
+  # row's included: a fork of it is found by them, and its row is not touched. A failure
+  # leaves the replay pass undone this time (ERRORS), so nothing is settled without them.
+  if [ "$DEDUP" = "1" ] && [ "$EXISTS" -gt 0 ] && [ "$ROW_STARTS" = "0" ]; then
+    STARTS="$(cc_start_keys "$JSONL_FILE")" || STARTS=""
+    if [ -n "$STARTS" ]; then
+      cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
+$(cc_starts_sql "$SESSION_ID" "$STARTS")
+COMMIT;" >/dev/null 2>&1 || ERRORS=$((ERRORS + 1))
+    fi
+  fi
+  # Its replayed messages, once known, are left out of every parse below
+  # shellcheck disable=SC2034 # read by cc_session_usage
+  CC_REPLAY_SKIP=0
+  # shellcheck disable=SC2034 # read by cc_session_usage
+  if [ "$DEDUP" = "1" ] && [ "$ROW_REPLAY" -gt 0 ]; then CC_REPLAY_SKIP="$ROW_REPLAY"; fi
   # A frozen row is left exactly as it is
   if [ "$ROW_FROZEN" != "0" ]; then
     SKIPPED=$((SKIPPED + 1))
@@ -380,6 +438,9 @@ COMMIT;" 2>/dev/null || echo "")"
   # open, so nothing is written (see cc_sql_script).
   if [ "$EXISTS" -gt 0 ]; then
     take_end
+    # replay_n stays as it is; off, the copy is counted and the row says it was not looked at
+    REPLAY_KEEP="(SELECT replay_n FROM sessions WHERE session_id='${SESSION_ID}')"
+    [ "$DEDUP" = "1" ] || REPLAY_KEEP="NULL"
     # Without a modification time (stat unusable), the last timestamp in the transcripts
     if [ "$END_EPOCH" -gt 0 ] 2>/dev/null; then
       LAST_TS="$(cc_sql :memory: "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ${END_EPOCH}, 'unixepoch');" 2>/dev/null)" || LAST_TS="$CC_U_LAST_TS"
@@ -390,7 +451,8 @@ COMMIT;" 2>/dev/null || echo "")"
       KEEP="(SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND ${UNCHANGED}) = 1"
       WROTE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$KEEP")
-INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SESSION_ID}'), '${FIRST_TS}'), '${LAST_TS}', COALESCE((SELECT source FROM sessions WHERE session_id='${SESSION_ID}'), 'backfill'), ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED} WHERE ${KEEP};
+$([ "$DEDUP" = "1" ] && cc_starts_sql "$SESSION_ID" "$CC_U_STARTS" "$KEEP")
+INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected, replay_n) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SESSION_ID}'), '${FIRST_TS}'), '${LAST_TS}', COALESCE((SELECT source FROM sessions WHERE session_id='${SESSION_ID}'), 'backfill'), ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED}, ${REPLAY_KEEP} WHERE ${KEEP};
 SELECT changes();
 COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
     else
@@ -410,16 +472,121 @@ COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
     continue
   fi
 
-  # Insert into DB. Its child rows only if no row appeared meanwhile (a Stop hook), which
-  # INSERT OR IGNORE then keeps whole.
+  # A new row, the newest of all: it leaves out the copy the other sessions count, as the
+  # Stop hook would, and starts at its first message of its own. Its child rows only if no
+  # row appeared meanwhile (a Stop hook), which INSERT OR IGNORE then keeps whole.
+  NEW_REPLAY="NULL"
+  NEW_COND="NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SESSION_ID}')"
+  if [ "$DEDUP" = "1" ]; then
+    if FOUND="$(cc_replay_detect "$DB_PATH" "$SESSION_ID" "$JSONL_FILE" "${CC_U_STARTS%%	*}")"; then
+      N="${FOUND%%$'\n'*}"
+      case "$N" in ''|*[!0-9]*) ERRORS=$((ERRORS + 1)); continue ;; esac
+      NEW_COND="${NEW_COND} AND (${FOUND#*$'\n'})"
+      NEW_REPLAY="$N"
+      if [ "$N" -gt 0 ]; then
+        STARTS="$CC_U_STARTS"
+        # shellcheck disable=SC2034 # read by cc_session_usage
+        USAGE="$(CC_REPLAY_SKIP="$N" session_usage "$JSONL_FILE" "$SESSION_ID")" || { ERRORS=$((ERRORS + 1)); continue; }
+        cc_parse_usage "$USAGE"
+        CC_U_STARTS="$STARTS"
+        [ -n "$CC_U_FIRST_TS" ] && FIRST_TS="${CC_U_FIRST_TS//$CC_SQ/$CC_SQ$CC_SQ}"
+        MODEL_RAW="${CC_U_MODEL//$CC_SQ/$CC_SQ$CC_SQ}"
+        EXCLUDED=0
+        if cc_is_excluded_model "$CC_U_MODEL" "$EXCLUDE_MODELS"; then EXCLUDED=1; fi
+      fi
+    elif [ "$?" = "1" ]; then
+      ERRORS=$((ERRORS + 1)); continue
+    fi
+  fi
   cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
-$(cc_session_models_sql "$SESSION_ID" "$USAGE" "NOT EXISTS (SELECT 1 FROM sessions WHERE session_id='${SESSION_ID}')")
-INSERT OR IGNORE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected) VALUES ('${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, '${FIRST_TS}', '${LAST_TS}', 'backfill', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED});
+$(cc_session_models_sql "$SESSION_ID" "$USAGE" "$NEW_COND")
+$([ "$DEDUP" = "1" ] && cc_starts_sql "$SESSION_ID" "$CC_U_STARTS" "$NEW_COND")
+INSERT OR IGNORE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected, replay_n) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, '${FIRST_TS}', '${LAST_TS}', 'backfill', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED}, ${NEW_REPLAY} WHERE ${NEW_COND};
 COMMIT;" >/dev/null 2>&1 || { ERRORS=$((ERRORS + 1)); continue; }
 
   ADDED=$((ADDED + 1))
 
-done < <(find "${CONFIG_DIR}/projects" -maxdepth 2 -name "*.jsonl" 2>/dev/null)
+done < <(transcripts_oldest_first)
+
+# Replay pass: every session not looked at yet, now that the start keys of the sessions on
+# disk are known. One whose start failed to be recorded this time is recorded by a later
+# rescan, and the trigger then sends back to this pass a session settled at 0 that shares it.
+if [ "$DEDUP" = "1" ]; then
+  # No other session starts where it does: nothing copied, settled in one statement
+  sqlite3 -cmd ".timeout 5000" "$DB_PATH" "UPDATE sessions SET replay_n = 0 WHERE session_id IN (SELECT s.session_id FROM sessions s JOIN session_starts f ON f.session_id = s.session_id AND f.pos = 0 WHERE s.replay_n IS NULL AND COALESCE(s.frozen, 0) = 0 AND NOT EXISTS (SELECT 1 FROM session_starts c WHERE c.start_key = f.start_key AND c.session_id <> s.session_id)) AND replay_n IS NULL AND ${CC_NOT_FROZEN};" >/dev/null 2>&1 || ERRORS=$((ERRORS + 1))
+  # The others, the newest first (by when the transcript was created, then started_at): it
+  # leaves out the copy, and an older one then finds it is not counted there and keeps it
+  PENDING="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT s.session_id || '|' || f.start_key || '|' || COALESCE(s.started_at, '') FROM sessions s JOIN session_starts f ON f.session_id = s.session_id AND f.pos = 0 WHERE s.replay_n IS NULL AND COALESCE(s.frozen, 0) = 0;" 2>/dev/null)" || { PENDING=""; ERRORS=$((ERRORS + 1)); }
+  ORDERED=""
+  while IFS= read -r P_LINE; do
+    [ -n "$P_LINE" ] || continue
+    SESSION_ID="${P_LINE%%|*}"
+    echo "$SESSION_ID" | grep -qiE "$UUID_PATTERN" || continue
+    P_BIRTH=0
+    for P_F in "${CONFIG_DIR}/projects"/*/"${SESSION_ID}.jsonl"; do
+      [ -f "$P_F" ] && { P_BIRTH="$(cc_birth "$P_F")"; break; }
+    done
+    ORDERED="${ORDERED}$(printf '%012d' "$P_BIRTH")|${P_LINE##*|}|${P_LINE}
+"
+  done <<EOF
+$PENDING
+EOF
+  ORDERED="$(printf '%s' "$ORDERED" | LC_ALL=C sort -r | cut -d'|' -f3-)"
+  while IFS= read -r P_LINE; do
+    [ -n "$P_LINE" ] || continue
+    SESSION_ID="${P_LINE%%|*}"; P_REST="${P_LINE#*|}"
+    P_KEY="${P_REST%|*}"
+    JSONL_FILE=""
+    for P_F in "${CONFIG_DIR}/projects"/*/"${SESSION_ID}.jsonl"; do
+      [ -f "$P_F" ] && { JSONL_FILE="$P_F"; break; }
+    done
+    N=0
+    GUARD="1"
+    if [ -n "$JSONL_FILE" ]; then
+      if FOUND="$(cc_replay_detect "$DB_PATH" "$SESSION_ID" "$JSONL_FILE" "$P_KEY")"; then
+        N="${FOUND%%$'\n'*}"; GUARD="${FOUND#*$'\n'}"
+      elif [ "$?" = "1" ]; then ERRORS=$((ERRORS + 1)); continue
+      fi
+    fi
+    case "$N" in ''|*[!0-9]*) ERRORS=$((ERRORS + 1)); continue ;; esac
+    if [ "$N" -gt 0 ]; then
+      # The row as it is now, and the session parsed without the copy
+      SNAP="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT (${TOKENS_SQL}) || '|' || RTRIM(COALESCE(ended_at, ''), char(13)) || '|' || COALESCE(co2_grams, 0) FROM sessions WHERE session_id='${SESSION_ID}' AND replay_n IS NULL AND ${CC_NOT_FROZEN};" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
+      [ -n "$SNAP" ] || continue
+      ROW_TOKENS="${SNAP%%|*}"; SNAP_REST="${SNAP#*|}"
+      ROW_END="${SNAP_REST%|*}"; ROW_G="${SNAP_REST##*|}"
+      ROW_END="${ROW_END//$CC_SQ/$CC_SQ$CC_SQ}"
+      SAME="session_id='${SESSION_ID}' AND replay_n IS NULL AND (${TOKENS_SQL}) = ${ROW_TOKENS} AND RTRIM(COALESCE(ended_at, ''), char(13)) = '${ROW_END}' AND ${CC_NOT_FROZEN} AND (${GUARD})"
+      USAGE="$(CC_REPLAY_SKIP="$N" session_usage "$JSONL_FILE" "$SESSION_ID" 2>/dev/null)" || USAGE=""
+      # A transcript that could not be read is looked at again next time
+      [ -n "$USAGE" ] || { ERRORS=$((ERRORS + 1)); continue; }
+      cc_parse_usage "$USAGE"
+      # Its dominant model, and so its exclusion, may change once the copy is left out
+      P_EXCLUDED=0
+      if cc_is_excluded_model "$CC_U_MODEL" "$EXCLUDE_MODELS"; then P_EXCLUDED=1; fi
+      # The transcripts still hold at least what the row stored (nothing purged): the row is
+      # rebuilt without the copy. Otherwise it keeps its figure, which counts everything.
+      if [ "$ROW_TOKENS" -le "$((CC_U_IN + CC_U_CR + CC_U_OUT + CC_U_SKIPPED))" ] 2>/dev/null; then
+        KEEP="(SELECT COUNT(*) FROM sessions WHERE ${SAME}) = 1"
+        WROTE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
+$(cc_session_models_sql "$SESSION_ID" "$USAGE" "$KEEP")
+UPDATE sessions SET model = '${CC_U_MODEL//$CC_SQ/$CC_SQ$CC_SQ}', excluded = ${P_EXCLUDED}, input_tokens = ${CC_U_IN}, output_tokens = ${CC_U_OUT}, cache_read_tokens = ${CC_U_CR}, cache_creation_tokens = ${CC_U_CW}, cache_creation_1h_tokens = ${CC_U_CW1H}, output_context_sum = ${CC_U_OCTX}, cost_usd = ${CC_U_COST}, co2_grams = ${CC_U_CO2}, replay_n = ${N} WHERE ${SAME};
+SELECT changes();
+COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
+        if [ "$WROTE" = "1" ]; then
+          DEDUPED=$((DEDUPED + 1))
+          DEDUPED_FROM="$(LC_ALL=C awk -v a="$DEDUPED_FROM" -v b="${ROW_G%$'\r'}" 'BEGIN { printf "%.3f", a + b }')"
+          DEDUPED_TO="$(LC_ALL=C awk -v a="$DEDUPED_TO" -v b="$CC_U_CO2" 'BEGIN { printf "%.3f", a + b }')"
+        fi
+        continue
+      fi
+    fi
+    # Nothing copied, or a figure kept as it is: the row counts everything
+    sqlite3 -cmd ".timeout 5000" "$DB_PATH" "UPDATE sessions SET replay_n = 0 WHERE session_id='${SESSION_ID}' AND replay_n IS NULL AND ${CC_NOT_FROZEN};" >/dev/null 2>&1 || ERRORS=$((ERRORS + 1))
+  done <<EOF
+$ORDERED
+EOF
+fi
 
 # The usage cache: a session's file unused for 45 days (its transcripts are gone by then),
 # and the temporary files an interrupted write left
@@ -432,14 +599,17 @@ if [ "$REFRESHED" -gt 0 ]; then
   echo "  Refreshed ${REFRESHED} session(s) whose transcript grew after they were last recorded."
 fi
 # Said only when the figure moved: the total drops, and /carbon-update shows this line
+# In kgCO2 from a kilogram on, one decimal, as the status line writes it
+co2_text() { printf '%sCO₂' "$(LC_ALL=C awk -v g="$1" 'BEGIN { if (g >= 1000) printf "%.1f kg", g / 1000; else printf "%.1f g", g }')"; }
 if [ "$REBUILT" -gt 0 ]; then
-  # In kgCO2 from a kilogram on, one decimal, as the status line writes it
-  co2_text() { printf '%sCO₂' "$(LC_ALL=C awk -v g="$1" 'BEGIN { if (g >= 1000) printf "%.1f kg", g / 1000; else printf "%.1f g", g }')"; }
   REBUILT_FROM="$(co2_text "$REBUILT_FROM")"
   REBUILT_TO="$(co2_text "$REBUILT_TO")"
   if [ "$REBUILT_FROM" != "$REBUILT_TO" ]; then
     echo "  Rebuilt ${REBUILT} session(s) recorded with the method used before June 2026, from their transcripts: ${REBUILT_FROM} → ${REBUILT_TO}. That method counted replayed messages more than once."
   fi
+fi
+if [ "$DEDUPED" -gt 0 ]; then
+  echo "  Rebuilt ${DEDUPED} session(s) that replay an older session's messages (a fork, or a resume into a new session), from their transcripts: $(co2_text "$DEDUPED_FROM") → $(co2_text "$DEDUPED_TO"). Each message is now counted once."
 fi
 if [ "$WORKFLOWS" -gt 0 ]; then
   echo "  Counted the workflow agents of ${WORKFLOWS} session(s) recorded without them."

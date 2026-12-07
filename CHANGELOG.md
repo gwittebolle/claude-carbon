@@ -2,6 +2,25 @@
 
 ## 2026-12-07
 
+### fix: a forked session no longer counts the messages it copies
+
+Forking a session, or resuming it into a new session id, starts a new transcript with a copy
+of the older one's messages (same `message.id` and `requestId`, new `uuid`s, at its head). The
+per-file dedup could not see them, so both sessions counted them. How much that added depends
+on how often sessions are forked: about a fifth of the CO2 on a database where 15% of the
+sessions were forks, 0.2% on one where that is rare. Found and first fixed by lkndl in #104.
+
+Each session now records where its transcript starts (`session_starts`: its first assistant
+message, and the first one after each compaction, a few rows per session) and how many of its
+first messages repeat another session's (`sessions.replay_n`). The Stop hook, the status
+line's first turn and the rescan leave those out of the session recorded later, only while
+the other session counts them, which the write checks: no message is left uncounted. The
+first rescan after the update records the starts of the sessions on disk (one read of each
+transcript), settles them and rebuilds a row that counted a copy, while its transcripts still
+hold what it stored, and says so once with the CO2 before and after. Frozen rows are never
+touched nor relied on. `CLAUDE_CARBON_NO_CROSS_SESSION_DEDUP=1` turns it off. The usage
+cache moves to version 2, read again once. No factor or price changes.
+
 ### feat: the /carbon-pr comment carries the molecule
 
 The footer of the PR comment shows the pixel molecule of the `/carbon-panel` pane, 16 px high,
