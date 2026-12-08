@@ -69,6 +69,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+# The dates go into SQL: YYYY-MM-DD only
+for _d in "$SINCE" "$UNTIL"; do
+  [ -z "$_d" ] && continue
+  if ! cc_local_epoch "$_d" >/dev/null; then
+    echo "Error: dates are YYYY-MM-DD, not '${_d}'." >&2
+    exit 1
+  fi
+done
 
 # The first days of January, with no period asked for: the year just ended, whole. The
 # new year holds a few days at most, and this is when its card is looked for (the status
@@ -81,7 +89,7 @@ RECAP_YEAR=""
 RECAP_ROWS=0
 if [ "$PERIOD_GIVEN" = "0" ] && [ "${TODAY:5:2}" = "01" ] && [ "$((10#${TODAY:8:2}))" -le "$RECAP_LAST" ] \
   && [ -f "$DB_PATH" ] && command -v sqlite3 >/dev/null 2>&1; then
-  RECAP_ROWS="$(cc_sql -cmd '.timeout 2000' "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE COALESCE(excluded, 0) = 0 AND started_at >= '$((YEAR - 1))-01-01' AND started_at < '${YEAR}-01-01';" 2>/dev/null || echo 0)"
+  RECAP_ROWS="$(cc_sql -cmd '.timeout 2000' "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE COALESCE(excluded, 0) = 0 AND ${CC_SQL_STARTED} >= $(cc_local_epoch "$((YEAR - 1))-01-01") AND ${CC_SQL_STARTED} < $(cc_local_epoch "${YEAR}-01-01");" 2>/dev/null || echo 0)"
 fi
 case "$RECAP_ROWS" in ''|*[!0-9]*) RECAP_ROWS=0 ;; esac
 if [ "$RECAP_ROWS" -gt 0 ]; then
@@ -94,22 +102,25 @@ fi
 
 SINCE_LABEL="$SINCE_LABEL_FR"
 
-# Build SQL WHERE clause (always filters out excluded sessions, e.g. non-Anthropic models)
+# The window, in local days: CO2, cost and tokens where they were emitted (slices, see "When
+# the CO2 counts" in portable-lib.sh), sessions where they began. Excluded sessions (e.g.
+# non-Anthropic models) are always left out.
 WHERE="WHERE COALESCE(excluded, 0) = 0"
+AT_WHERE="WHERE 1"
 if [ -n "$SINCE" ]; then
-  WHERE="${WHERE} AND started_at >= '${SINCE}'"
+  WHERE="${WHERE} AND ${CC_SQL_STARTED} >= $(cc_local_epoch "$SINCE")"
+  AT_WHERE="${AT_WHERE} AND at >= $(cc_local_epoch "$SINCE")"
 fi
 if [ -n "$UNTIL" ]; then
-  WHERE="${WHERE} AND started_at < '${UNTIL}'"
+  WHERE="${WHERE} AND ${CC_SQL_STARTED} < $(cc_local_epoch "$UNTIL")"
+  AT_WHERE="${AT_WHERE} AND at < $(cc_local_epoch "$UNTIL")"
 fi
 
 # Anchor date for every "how long has this been running" computation: the upper
 # bound when the period is closed, today otherwise.
 if [ -n "$UNTIL" ]; then
-  PERIOD_END_SQL="$UNTIL"
   LAST_DAY="$(date -j -v-1d -f "%Y-%m-%d" "$UNTIL" +%Y-%m-%d 2>/dev/null || date -d "${UNTIL} -1 day" +%Y-%m-%d 2>/dev/null || echo "$UNTIL")"
 else
-  PERIOD_END_SQL="now"
   LAST_DAY="$TODAY"
 fi
 PERIOD_END_EPOCH="$(date -j -f "%Y-%m-%d" "$LAST_DAY" +%s 2>/dev/null || date -d "$LAST_DAY" +%s 2>/dev/null || date +%s)"
@@ -138,6 +149,17 @@ for cmd in sqlite3 node jq; do
   fi
 done
 
+# A date of the right shape that does not exist (2026-13-01, 2026-02-30): SQLite would
+# read the first as nothing and roll the second over to March. Through julianday: date()
+# alone gives 2026-02-30 back unchanged before SQLite 3.40 or so (3.37 on Ubuntu 22.04).
+for _d in "$SINCE" "$UNTIL"; do
+  [ -z "$_d" ] && continue
+  if [ "$(cc_sql :memory: "SELECT date(julianday('${_d}'));" 2>/dev/null)" != "$_d" ]; then
+    echo "Error: '${_d}' is not a date." >&2
+    exit 1
+  fi
+done
+
 if [ ! -f "$DB_PATH" ]; then
   echo "Error: carbon.db not found. Run setup.sh first." >&2
   exit 1
@@ -155,21 +177,33 @@ if [ -n "$RECAP_YEAR" ]; then
   echo "Period: the year ${RECAP_YEAR}, whole. Until January ${RECAP_LAST} the card covers the year just ended; pass --since ${YEAR}-01-01 for the new one."
 fi
 
-read -r TOTAL_SESSIONS TOTAL_CO2_RAW TOTAL_COST_RAW FIRST_DATE_RAW <<< \
-  "$(sqlite3 "$DB_PATH" "SELECT COUNT(*), COALESCE(SUM(co2_grams), 0), COALESCE(SUM(cost_usd), 0), COALESCE(MIN(started_at), '') FROM sessions ${WHERE};" | tr '|' ' ')"
+# A database locked past the probe's timeout is read at the sessions' start: the queries
+# below wait on the same lock anyway.
+SLICES="$(cc_slices_with "$DB_PATH")" || true
+TOTAL_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions ${WHERE};")"
+read -r TOTAL_CO2_RAW TOTAL_COST_RAW FIRST_DATE_RAW <<< \
+  "$(sqlite3 "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(co2_grams), 0), COALESCE(SUM(cost_usd), 0), COALESCE(date(MIN(at), 'unixepoch', 'localtime'), '') FROM slices ${AT_WHERE};" | tr '|' ' ')"
 
-# Top 5 projects
-TOP_PROJECTS="$(sqlite3 -separator '|' "$DB_PATH" "SELECT project, SUM(co2_grams), COUNT(*) FROM sessions ${WHERE} GROUP BY project ORDER BY SUM(co2_grams) DESC LIMIT 5;")"
+# Top 5 projects: their CO2 in the window, and the sessions they began in it
+TOP_PROJECTS="$(sqlite3 -separator '|' "$DB_PATH" "${SLICES} SELECT sl.project, SUM(sl.co2_grams), (SELECT COUNT(*) FROM sessions s2 ${WHERE/WHERE /WHERE s2.project IS sl.project AND }) FROM slices sl ${AT_WHERE} GROUP BY sl.project ORDER BY SUM(sl.co2_grams) DESC LIMIT 5;")"
 
-# Top model by tokens (input + cache write + output), at message grain: a session's
-# session_models rows when it has them, the whole session under its dominant model
-# otherwise (recorded before the table existed).
-TOP_MODEL="$(sqlite3 "$DB_PATH" "SELECT model FROM (SELECT CASE WHEN m.session_id IS NULL THEN s.model ELSE m.model END AS model, CASE WHEN m.session_id IS NULL THEN COALESCE(s.input_tokens, 0) + COALESCE(s.output_tokens, 0) ELSE m.input_tokens + m.output_tokens END AS tokens FROM (SELECT * FROM sessions ${WHERE}) s LEFT JOIN session_models m ON m.session_id = s.session_id) GROUP BY model ORDER BY SUM(tokens) DESC LIMIT 1;")"
+# Top model by tokens (input + cache write + output), at message grain and where they ran,
+# like the totals above: a session dated by the hour by its hour rows in the window; any
+# other, begun in the window, by its session_models rows, or whole under its dominant model
+# when it has none (recorded before the table existed). Not from the slices alone: an
+# undated session holds only its dominant model there, and its split by model would be lost.
+TOP_MODEL_HOURS=""
+TOP_MODEL_WHERE="$WHERE"
+if [ "$SLICES" = "WITH ${CC_SQL_SLICES}" ]; then
+  TOP_MODEL_HOURS="SELECT model, input_tokens + output_tokens AS tokens FROM (SELECT h.model, h.input_tokens, h.output_tokens, h.hour_start AS at FROM session_hours h JOIN sessions s ON s.session_id = h.session_id WHERE COALESCE(s.timed, 0) = 1 AND COALESCE(s.excluded, 0) = 0) ${AT_WHERE} UNION ALL "
+  TOP_MODEL_WHERE="${WHERE/WHERE /WHERE COALESCE(timed, 0) <> 1 AND }"
+fi
+TOP_MODEL="$(sqlite3 "$DB_PATH" "SELECT model FROM (${TOP_MODEL_HOURS}SELECT CASE WHEN m.session_id IS NULL THEN s.model ELSE m.model END AS model, CASE WHEN m.session_id IS NULL THEN COALESCE(s.input_tokens, 0) + COALESCE(s.output_tokens, 0) ELSE m.input_tokens + m.output_tokens END AS tokens FROM (SELECT * FROM sessions ${TOP_MODEL_WHERE}) s LEFT JOIN session_models m ON m.session_id = s.session_id) GROUP BY model ORDER BY SUM(tokens) DESC LIMIT 1;")"
 
 # Total tokens: every token Claude processed, cache reads included (over 90% of a
 # Claude Code session, as ccusage counts them). input_tokens already holds the cache writes.
 read -r TOTAL_TOKENS_RAW CACHE_READ_RAW <<EOF
-$(sqlite3 -separator ' ' "$DB_PATH" "SELECT COALESCE(SUM(input_tokens), 0) + COALESCE(SUM(output_tokens), 0) + COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_read_tokens), 0) FROM sessions ${WHERE};")
+$(sqlite3 -separator ' ' "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(input_tokens), 0) + COALESCE(SUM(output_tokens), 0) + COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_read_tokens), 0) FROM slices ${AT_WHERE};")
 EOF
 
 # ── Format values ───────────────────────────────────────────
@@ -260,12 +294,13 @@ if [ "$DAYS_ELAPSED" -gt 0 ]; then
   # its unit with the same rule as every other figure (see format-lib.sh).
   PROJ_LINEAR="$(echo "$TOTAL_CO2_RAW $DAYS_ELAPSED" | LC_ALL=C awk '{printf "%.4f", ($1 / $2) * 365}')"
 
-  # Trend: last 30 days daily rate extrapolated
-  if [ -n "$WHERE" ]; then
-    LAST_MONTH_DATA="$(sqlite3 "$DB_PATH" "SELECT SUM(co2_grams), MIN(started_at), MAX(started_at) FROM sessions ${WHERE} AND started_at >= date('${PERIOD_END_SQL}', '-30 days');" | tr '|' ' ')"
+  # Trend: last 30 days daily rate extrapolated (local days, the CO2 where it was emitted)
+  if [ -n "$UNTIL" ]; then
+    TREND_LO="$(cc_local_epoch "$UNTIL" '-30 days')"
   else
-    LAST_MONTH_DATA="$(sqlite3 "$DB_PATH" "SELECT SUM(co2_grams), MIN(started_at), MAX(started_at) FROM sessions WHERE started_at >= date('${PERIOD_END_SQL}', '-30 days');" | tr '|' ' ')"
+    TREND_LO="$(cc_local_epoch "$TODAY" '-30 days')"
   fi
+  LAST_MONTH_DATA="$(sqlite3 "$DB_PATH" "${SLICES} SELECT SUM(co2_grams), date(MIN(at), 'unixepoch', 'localtime'), date(MAX(at), 'unixepoch', 'localtime') FROM slices ${AT_WHERE} AND at >= ${TREND_LO};" | tr '|' ' ')"
   LAST_MONTH_CO2="$(echo "$LAST_MONTH_DATA" | LC_ALL=C awk '{print $1}')"
   LAST_MONTH_START="$(echo "$LAST_MONTH_DATA" | LC_ALL=C awk '{print $2}' | cut -c1-10)"
   LAST_MONTH_END="$(echo "$LAST_MONTH_DATA" | LC_ALL=C awk '{print $3}' | cut -c1-10)"
@@ -306,7 +341,7 @@ fi
 TOP_MODEL_DISPLAY="$(echo "$TOP_MODEL" | sed 's/claude-//' | sed 's/-4-6//' | sed 's/-4-5.*//')"
 
 # ── Monthly bars HTML ───────────────────────────────────────
-MONTHLY_DATA="$(sqlite3 -separator '|' "$DB_PATH" "SELECT substr(started_at, 1, 7), SUM(co2_grams) FROM sessions ${WHERE} GROUP BY substr(started_at, 1, 7) ORDER BY substr(started_at, 1, 7);")"
+MONTHLY_DATA="$(sqlite3 -separator '|' "$DB_PATH" "${SLICES} SELECT strftime('%Y-%m', at, 'unixepoch', 'localtime') AS m, SUM(co2_grams) FROM slices ${AT_WHERE} GROUP BY m ORDER BY m;")"
 MAX_MONTH_CO2="$(echo "$MONTHLY_DATA" | LC_ALL=C awk -F'|' 'BEGIN{m=0} {if($2>m)m=$2} END{print m}')"
 
 MONTHLY_BARS=""

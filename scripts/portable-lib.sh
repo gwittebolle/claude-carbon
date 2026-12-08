@@ -1460,6 +1460,56 @@ $(printf '%s\n' "$2" | LC_ALL=C awk -F'\t' -v q="'" -v tg="${4:-}" -v tc="${5:-}
 EOF
 }
 
+# ── When the CO2 counts: slices ─────────────────────────────────────────────
+# The readers that sum CO2, cost or tokens over a period (/carbon-report, /carbon-card, the
+# status line's monthly hint, setup) read slices: each session's figures where they were
+# emitted. A session dated by the hour (timed = 1) is its hour rows; any other is its row, at
+# its start, as stored (its per-model rows may not add up to it: a frozen or legacy row).
+# Excluded sessions are left out. Sessions themselves are counted at their start, once.
+# Periods are local days, months and years: at is in epoch seconds, read with 'localtime'.
+#   slices(sid, at, project, model, input_tokens, cache_creation_tokens, cache_read_tokens,
+#          output_tokens, co2_grams, cost_usd)
+CC_SQL_SLICES="slices AS (
+  SELECT h.session_id AS sid, h.hour_start AS at, s.project AS project, h.model AS model, h.input_tokens AS input_tokens, h.cache_creation_tokens AS cache_creation_tokens, h.cache_read_tokens AS cache_read_tokens, h.output_tokens AS output_tokens, h.co2_grams AS co2_grams, h.cost_usd AS cost_usd
+    FROM session_hours h JOIN sessions s ON s.session_id = h.session_id WHERE COALESCE(s.timed, 0) = 1 AND COALESCE(s.excluded, 0) = 0
+  UNION ALL
+  SELECT session_id, CAST(strftime('%s', started_at) AS INTEGER), project, model, COALESCE(input_tokens, 0), COALESCE(cache_creation_tokens, 0), COALESCE(cache_read_tokens, 0), COALESCE(output_tokens, 0), COALESCE(co2_grams, 0), COALESCE(cost_usd, 0)
+    FROM sessions WHERE COALESCE(timed, 0) <> 1 AND COALESCE(excluded, 0) = 0)"
+# Every session at its start: what a database without the hours (an older one the reader
+# must not migrate, the status line's) gives
+CC_SQL_SLICES_START="slices AS (
+  SELECT session_id AS sid, CAST(strftime('%s', started_at) AS INTEGER) AS at, project, model, COALESCE(input_tokens, 0) AS input_tokens, COALESCE(cache_creation_tokens, 0) AS cache_creation_tokens, COALESCE(cache_read_tokens, 0) AS cache_read_tokens, COALESCE(output_tokens, 0) AS output_tokens, COALESCE(co2_grams, 0) AS co2_grams, COALESCE(cost_usd, 0) AS cost_usd
+    FROM sessions WHERE COALESCE(excluded, 0) = 0)"
+# A session's start in epoch seconds, for counting sessions by period
+# shellcheck disable=SC2034 # read by the scripts that source this file
+CC_SQL_STARTED="CAST(strftime('%s', started_at) AS INTEGER)"
+
+# cc_slices_with <db> [timeout ms]: "WITH <slices>" for that database: the hours where it has
+# them (session_hours and sessions.timed), every session at its start otherwise. Read-only:
+# nothing is migrated here. Status 1 when the database did not answer the probe: the
+# start-only reading is printed then, and a caller that caches its result skips it.
+cc_slices_with() {
+  local probe
+  probe="$(cc_sql -readonly -cmd ".timeout ${2:-5000}" "$1" "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'session_hours') || '|' || (SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'timed');" 2>/dev/null)" || probe=""
+  if [ "$probe" = "1|1" ]; then printf 'WITH %s' "$CC_SQL_SLICES"; else printf 'WITH %s' "$CC_SQL_SLICES_START"; fi
+  # The database did not answer (locked past the timeout, unreadable): the start-only
+  # reading is printed all the same, and the status says it is a fallback
+  [ -n "$probe" ]
+}
+
+# cc_local_epoch <YYYY-MM-DD> [modifier]: the SQL for the epoch of that local midnight, moved
+# by the modifier ("+1 day", "+1 month", "+1 year"). Nothing for a date that does not read
+# as YYYY-MM-DD: the caller treats it as no bound.
+cc_local_epoch() {
+  case "$1" in [0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) ;; *) return 1 ;; esac
+  case "${2:-}" in ''|'+1 day'|'+1 month'|'+1 year'|'-30 days') ;; *) return 1 ;; esac
+  if [ -n "${2:-}" ]; then
+    printf "CAST(strftime('%%s', '%s', '%s', 'utc') AS INTEGER)" "$1" "$2"
+  else
+    printf "CAST(strftime('%%s', '%s', 'utc') AS INTEGER)" "$1"
+  fi
+}
+
 # cc_parse_usage <usage output>: sets, in the caller's shell:
 #   CC_U_MODEL CC_U_BRANCH CC_U_FIRST_TS CC_U_LAST_TS   (from the S line)
 #   CC_U_IN CC_U_CW CC_U_CW1H CC_U_CR CC_U_OUT CC_U_OCTX CC_U_CO2 CC_U_COST   (the T line)

@@ -68,7 +68,7 @@ fi
 [ -z "$REPO_DIR" ] && REPO_DIR="$HOME/code/claude-carbon"
 FACTORS_FILE="$REPO_DIR/data/factors.json"
 
-if ! command -v jq >/dev/null 2>&1 || [ ! -f "$FACTORS_FILE" ] || [ ! -f "$REPO_DIR/scripts/equiv-lib.sh" ]; then
+if ! command -v jq >/dev/null 2>&1 || [ ! -f "$FACTORS_FILE" ] || [ ! -f "$REPO_DIR/scripts/equiv-lib.sh" ] || [ ! -f "$REPO_DIR/scripts/portable-lib.sh" ]; then
   echo "Error: jq and $REPO_DIR/data/factors.json are required (equivalence factors)." >&2
   exit 1
 fi
@@ -93,17 +93,30 @@ fi
 CURRENT_YEAR="$(date +%Y)"
 TODAY="$(date +%Y-%m-%d)"
 
-# Ensure the excluded column exists on pre-existing DBs (idempotent).
+# The schema this version reads (idempotent): the excluded column, the hour rows.
 # Excluded sessions (non-Anthropic models, e.g. local models) are left out of all aggregates.
-sqlite3 "$DB_PATH" "ALTER TABLE sessions ADD COLUMN excluded INTEGER DEFAULT 0;" 2>/dev/null || true
+. "$REPO_DIR/scripts/portable-lib.sh"
+# REPO_DIR can name an older install than this command (a clone the status line still
+# points to, next to an updated plugin): its library then lacks what is read below.
+if ! command -v cc_slices_with >/dev/null 2>&1 || ! command -v cc_local_epoch >/dev/null 2>&1; then
+  echo "Error: the claude-carbon install at $REPO_DIR is older than this command. Update it (git -C \"$REPO_DIR\" pull for a clone, brew upgrade claude-carbon for Homebrew), then run /carbon-report again." >&2
+  exit 1
+fi
+cc_ensure_schema "$DB_PATH"
 NOT_EXCLUDED="COALESCE(excluded, 0) = 0"
+# CO2 where it was emitted (a session dated by the hour by its hours, any other at its
+# start), sessions where they began, by local day and year (see "When the CO2 counts" in
+# portable-lib.sh)
+SLICES="$(cc_slices_with "$DB_PATH")" || true
+DAY_LO="$(cc_local_epoch "$TODAY")"; DAY_HI="$(cc_local_epoch "$TODAY" '+1 day')"
+YEAR_LO="$(cc_local_epoch "${CURRENT_YEAR}-01-01")"; YEAR_HI="$(cc_local_epoch "${CURRENT_YEAR}-01-01" '+1 year')"
 
 # --- Aggregates ---
-TODAY_CO2="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(co2_grams), 0) FROM sessions WHERE ${NOT_EXCLUDED} AND started_at LIKE '${TODAY}%';" | awk '{printf "%.1f", $1}')"
-TODAY_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED} AND started_at LIKE '${TODAY}%';")"
+TODAY_CO2="$(sqlite3 "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(co2_grams), 0) FROM slices WHERE at >= ${DAY_LO} AND at < ${DAY_HI};" | awk '{printf "%.1f", $1}')"
+TODAY_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED} AND ${CC_SQL_STARTED} >= ${DAY_LO} AND ${CC_SQL_STARTED} < ${DAY_HI};")"
 
-YEAR_CO2="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(co2_grams), 0) FROM sessions WHERE ${NOT_EXCLUDED} AND started_at LIKE '${CURRENT_YEAR}%';" | awk '{printf "%.1f", $1}')"
-YEAR_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED} AND started_at LIKE '${CURRENT_YEAR}%';")"
+YEAR_CO2="$(sqlite3 "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(co2_grams), 0) FROM slices WHERE at >= ${YEAR_LO} AND at < ${YEAR_HI};" | awk '{printf "%.1f", $1}')"
+YEAR_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED} AND ${CC_SQL_STARTED} >= ${YEAR_LO} AND ${CC_SQL_STARTED} < ${YEAR_HI};")"
 
 ALL_CO2="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(co2_grams), 0) FROM sessions WHERE ${NOT_EXCLUDED};" | awk '{printf "%.1f", $1}')"
 ALL_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED};")"
@@ -171,7 +184,7 @@ fi
 
 # --- Top 5 sessions by CO2 ---
 TOP5="$(sqlite3 -separator '|' "$DB_PATH" \
-  "SELECT DATE(started_at), project, ROUND(co2_grams, 2), model, ROUND(cost_usd, 4)
+  "SELECT DATE(started_at, 'localtime'), project, ROUND(co2_grams, 2), model, ROUND(cost_usd, 4)
    FROM sessions
    WHERE ${NOT_EXCLUDED}
    ORDER BY co2_grams DESC

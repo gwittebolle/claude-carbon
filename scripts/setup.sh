@@ -75,7 +75,8 @@ echo "Summary:"
 TOTAL_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions;")"
 TOTAL_CO2_G="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(co2_grams), 0) FROM sessions;" | LC_ALL=C awk '{printf "%.0f", $1}')"
 CURRENT_YEAR="$(date +%Y)"
-YEAR_CO2_G="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(co2_grams), 0) FROM sessions WHERE started_at LIKE '${CURRENT_YEAR}%';" | LC_ALL=C awk '{printf "%.0f", $1}')"
+# This year's CO2 where it was emitted, local year (see "When the CO2 counts" in portable-lib.sh)
+YEAR_CO2_G="$(sqlite3 "$DB_PATH" "$(cc_slices_with "$DB_PATH") SELECT COALESCE(SUM(co2_grams), 0) FROM slices WHERE at >= $(cc_local_epoch "${CURRENT_YEAR}-01-01") AND at < $(cc_local_epoch "${CURRENT_YEAR}-01-01" '+1 year');" | LC_ALL=C awk '{printf "%.0f", $1}')"
 
 # Adaptive CO2 units for total
 if [ "$TOTAL_CO2_G" -ge 1000 ] 2>/dev/null; then

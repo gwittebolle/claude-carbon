@@ -409,11 +409,13 @@ fi
 # The total is read once a day and cached in last-month-total ("YYYY-MM-DD/<period>
 # grams", the key being the day it was read and what it sums: a month, or a year in
 # December and early January), never on every refresh. Daily rather than
-# monthly: the Stop hook keeps adding to a session under its start date, so a
-# session begun before midnight on the last day still grows the closed month after
-# the 1st, and the card would show more than a figure frozen on the 1st. A month
-# with fewer than 7 days of sessions caches "-" and shows nothing: on a fresh
-# install the nudge would otherwise advertise a near-empty card.
+# monthly: a session dated by the hour adds to the month it is running in, but one
+# that is not (recorded by an older hook, kept at its start) still grows the closed
+# month after the 1st, and the card would show more than a figure frozen on the 1st.
+# The sum is the card's: the CO2 where it was emitted, by local month (see "When the
+# CO2 counts" in portable-lib.sh). A month with fewer than 7 local days of CO2 caches
+# "-" and shows nothing: on a fresh install the nudge would otherwise advertise a
+# near-empty card.
 #
 # In December the figure is the year so far and the nudge stays the whole month: the
 # card covers the calendar year, and that is the month to look back on it. In January,
@@ -456,8 +458,17 @@ if [ -z "${CLAUDE_CARBON_NO_CARD_NUDGE:-}" ]; then
     if [ "$PREV_KEY" != "$TOTAL_KEY" ]; then
       PREV_TOTAL=""
       if [ -f "$DB_PATH" ] && command -v sqlite3 >/dev/null 2>&1; then
-        # The card's monthly bar: same grouping on started_at, excluded rows left out.
-        MONTH_ROW="$(sqlite3 -cmd ".timeout 300" -separator ' ' "$DB_PATH" "SELECT COUNT(DISTINCT substr(started_at, 1, 10)), printf('%.0f', COALESCE(SUM(co2_grams), 0)) FROM sessions WHERE COALESCE(excluded, 0) = 0 AND substr(started_at, 1, ${#NUDGE_PERIOD}) = '${NUDGE_PERIOD}';" 2>/dev/null || true)"
+        # The card's monthly bar: the same slices, local months, excluded rows left out.
+        if [ "${#NUDGE_PERIOD}" = "4" ]; then
+          NUDGE_LO="$(cc_local_epoch "${NUDGE_PERIOD}-01-01")"; NUDGE_HI="$(cc_local_epoch "${NUDGE_PERIOD}-01-01" '+1 year')"
+        else
+          NUDGE_LO="$(cc_local_epoch "${NUDGE_PERIOD}-01")"; NUDGE_HI="$(cc_local_epoch "${NUDGE_PERIOD}-01" '+1 month')"
+        fi
+        # A probe that did not answer (DB locked) leaves the row empty: nothing is cached.
+        MONTH_ROW=""
+        if NUDGE_SLICES="$(cc_slices_with "$DB_PATH" 300)"; then
+          MONTH_ROW="$(cc_sql -cmd ".timeout 300" -separator ' ' "$DB_PATH" "${NUDGE_SLICES} SELECT COUNT(DISTINCT CASE WHEN co2_grams > 0 THEN date(at, 'unixepoch', 'localtime') END), printf('%.0f', COALESCE(SUM(co2_grams), 0)) FROM slices WHERE at >= ${NUDGE_LO} AND at < ${NUDGE_HI};" 2>/dev/null || true)"
+        fi
         MONTH_DAYS=""; MONTH_G=""
         read -r MONTH_DAYS MONTH_G <<< "$MONTH_ROW" || true
         # Cached only when the query answered: a locked or unreadable DB is retried.

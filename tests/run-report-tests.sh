@@ -217,6 +217,34 @@ check "plugin status line, copy gone: falls through to the next guess" \
   "  Since January 1: 2,468 kg, 123% of a 2 t per-person annual budget" \
   "$(line_after "$OUT" "--- Annual budget (${YEAR}) ---")"
 
+# ---------------------------------------------------------------- 4. a session dated by the hour
+# Begun two days ago and resumed this hour (UTC): today holds the CO2 of the hour emitted
+# today, and no session, since it began on another day.
+NOW_H=$(( $(date +%s) / 3600 * 3600 ))
+DB="${TMPROOT}/hours.db"
+make_db "$DB"
+cc_ensure_schema "$DB"
+sqlite3 "$DB" "INSERT INTO sessions (session_id, project, model, co2_grams, cost_usd, started_at, timed) VALUES ('h', 'proj', 'claude-sonnet-4-5', 30.0, 0.5, strftime('%Y-%m-%dT%H:%M:%SZ', $((NOW_H - 172800)), 'unixepoch'), 1);
+  INSERT INTO session_hours (session_id, hour_start, model, co2_grams, cost_usd) VALUES ('h', $((NOW_H - 172800)), 'claude-sonnet-4-5', 10.0, 0.2), ('h', ${NOW_H}, 'claude-sonnet-4-5', 20.0, 0.3);"
+OUT="$(TZ=UTC0 run_report "$DB" en_US)"
+check "dated by the hour: today holds the hour emitted today" "  CO2       : 20.0g" "$(line_after "$OUT" "Today (")"
+check "dated by the hour: no session begun today" "  Sessions  : 0" "$(echo "$OUT" | grep -A2 -F "Today (" | sed -n 3p)"
+
+# ---------------------------------------------------------------- 5. an older install
+# The install found holds a library older than this command (a clone the status line still
+# points to, next to an updated plugin): the command says so instead of printing blanks.
+OLD_INSTALL="${TMPROOT}/old-install"
+mkdir -p "${OLD_INSTALL}/scripts" "${OLD_INSTALL}/data"
+cp "${REPO_DIR}/data/factors.json" "${OLD_INSTALL}/data/"
+cp "${REPO_DIR}/scripts/equiv-lib.sh" "${OLD_INSTALL}/scripts/"
+printf 'cc_ensure_schema() { :; }\n' > "${OLD_INSTALL}/scripts/portable-lib.sh"
+OUT="$(
+  home="${TMPROOT}/home-old"; mkdir -p "${home}/cfg"; unset CLAUDE_PLUGIN_ROOT
+  HOME="$home" CLAUDE_CONFIG_DIR="${home}/cfg" CLAUDE_CARBON_DIR="$OLD_INSTALL" CLAUDE_CARBON_DB="$DB" \
+    CLAUDE_CARBON_LOCALE=en_US bash "$REPORT" 2>&1; echo "exit $?"
+)"
+check "an older install: named, and the command stops" "1|exit 1" "$(echo "$OUT" | grep -c "is older than this command")|$(echo "$OUT" | tail -1)"
+
 echo ""
 echo "passed: ${PASSED}   failed: ${FAILED}"
 [ "$FAILED" -eq 0 ] || exit 1

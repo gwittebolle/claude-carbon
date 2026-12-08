@@ -1007,7 +1007,16 @@ check(
   // A session begun at 23:30 UTC on the 31st is in August, as the card counts it, wherever
   // the machine is
   const lateAugust = { ...day(1, 9000), at: Date.UTC(2026, 7, 31, 23, 30) };
-  check("card nudge: the UTC date decides the month", cardNudge([...september, lateAugust], october3, null)?.grams, 7000);
+  {
+    // The local date decides the month: 31 August 23:30 UTC is 1 September in Paris
+    const tz = process.env.TZ;
+    process.env.TZ = "UTC";
+    check("card nudge: in UTC, 31 August stays in August", cardNudge([...september, lateAugust], new Date(2026, 9, 3, 9).getTime(), null)?.grams, 7000);
+    process.env.TZ = "Europe/Paris";
+    check("card nudge: in Paris, the local date puts it in September", cardNudge([...september, lateAugust], new Date(2026, 9, 3, 9).getTime(), null)?.grams, 16000);
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  }
   check("card nudge: no last day, no hint", cardNudge(september, october3, null, 0), null);
   // December: the year so far, the whole month
   const dec20 = new Date(2026, 11, 20, 9).getTime();
