@@ -413,7 +413,16 @@ async function cardHintOf($: EngineInterface, lang: Lang): Promise<string | null
     try {
       const text = await $.fs.read(pane.historyFile);
       if (typeof text !== "string") return null;
-      cardHintState.rows = parseHistory(text);
+      // The sessions dated by the hour beside it, as the card counts them; none keeps
+      // each session at its start
+      let hours = new Map<string, HourRow[]>();
+      try {
+        const hoursText = await $.fs.read(hoursPathOf(pane.historyFile));
+        if (typeof hoursText === "string") hours = parseHours(hoursText);
+      } catch {
+        hours = new Map();
+      }
+      cardHintState.rows = slicesOf(parseHistory(text), hours);
       cardHintState.day = today;
     } catch {
       return null;

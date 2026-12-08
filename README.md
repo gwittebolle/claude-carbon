@@ -105,8 +105,10 @@ The token count on the card is every token Claude processed, cache reads include
 From the 1st to the 10th of each month the status line ends with `📊 September: 84.2kgCO₂ · /carbon-card`:
 the total of the month just closed, the bar the card draws for it, in the same format as the
 session figure. It is read from carbon.db once a day while the nudge shows, and kept in
-`~/.claude/claude-carbon/last-month-total`. A month with fewer than 7 days of sessions gets no
-nudge, so a fresh install is not pushed to share a near-empty card. Generating a card
+`~/.claude/claude-carbon/last-month-total`. Like the card, it counts the CO2 in the month it was
+emitted, local time, a session running across the 1st split between the two months. A month
+with CO2 on fewer than 7 days gets no nudge, so a fresh install is not pushed to share a
+near-empty card. Generating a card
 clears it for the month; it goes quiet on its own after the 10th. In December it gives the year
 so far instead, `📊 2026: 1444.4kgCO₂ · /carbon-card`, and stays the whole month, the card covering
 the calendar year. From the 1st to the 10th of January it gives the year just ended, and over those

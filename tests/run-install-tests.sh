@@ -498,6 +498,24 @@ FAKEDATE
   check "nudge: fewer than 7 days, no nudge"            "" "$(CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY=31 nudge_line)"
   check "nudge: fewer than 7 days is cached too"        "${TODAY_KEY} -" "$(cat "${CFG}/claude-carbon/last-month-total" 2>/dev/null)"
 
+  # A session dated by the hour, begun on the closed month's last evening and run on into the
+  # 1st: the closed month holds only the hour emitted in it, in local time. 1000 g at 22:00
+  # UTC on the 30th, 2000 g at 09:00 UTC on the 1st; at UTC+9 the first falls on the 1st too.
+  nudge_hours_db() {
+    local db="${CFG}/claude-carbon/carbon.db" lo
+    nudge_db "$CFG" 7
+    cc_ensure_schema "$db"
+    lo="$(sqlite3 "$db" "SELECT CAST(strftime('%s', '${PREV_MONTH}-30T22:00:00Z') AS INTEGER);")"
+    sqlite3 "$db" "INSERT INTO sessions (session_id, project, model, co2_grams, started_at, timed) VALUES ('span', 'p', 'claude-opus-5', 3000.0, '${PREV_MONTH}-30T22:00:00Z', 1);
+      INSERT INTO session_hours (session_id, hour_start, model, co2_grams, cost_usd) VALUES ('span', ${lo}, 'claude-opus-5', 1000.0, 0), ('span', ${lo} + 11 * 3600, 'claude-opus-5', 2000.0, 0);"
+  }
+  CFG="${TMPROOT}/nudge-hours-utc"
+  nudge_hours_db
+  check "nudge: a session run past the 1st counts in the closed month only its hours there" "📊 ${PREV_NAME}: 11.5kgCO₂ · /carbon-card" "$(TZ=UTC0 CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY=31 nudge_line)"
+  CFG="${TMPROOT}/nudge-hours-jst"
+  nudge_hours_db
+  check "nudge: the closed month in local time (UTC+9)" "📊 ${PREV_NAME}: 10.5kgCO₂ · /carbon-card" "$(TZ=JST-9 CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY=31 nudge_line)"
+
   # December: the year so far, the whole month. The same seven November days at 1500 g,
   # plus the 50000 g of December's first day; the excluded row and last year's stay out.
   FAKE_YM="2026-12"

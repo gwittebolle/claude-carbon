@@ -2,6 +2,19 @@
 
 ## 2026-12-08
 
+### feat: reports, card and monthly hint date the CO2 by the hour too
+
+`/carbon-report` (today, the year and its share of the 2 t budget), `/carbon-card` (its window,
+totals, monthly bars, 30-day trend, projects and tokens), the status line's monthly hint and
+the setup summary now read each session's CO2 where it was emitted, as the pane does, and in
+local time: they summed whole sessions by their UTC start. Sessions are still counted once,
+where they began. A closed month no longer grows after the 1st from a session dated by the
+hour that ran past midnight. The card's top model follows the same hours. One SQL definition
+serves them all (`CC_SQL_SLICES`), with every session at its start on a database that has no
+hours yet. `/carbon-card` refuses a `--since` or `--until` that is not a real YYYY-MM-DD date,
+and `/carbon-report` says so when the install it reads is older than the command. No factor
+or price changes.
+
 ### feat: the pane dates a session's CO2 by the hour it ran
 
 A session that ran over midnight, or was resumed days later, put all its CO2 on the day it

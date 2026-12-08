@@ -203,8 +203,9 @@ const CARD_NUDGE_MIN_DAYS = 7;
 // The status line's monthly nudge: from the 1st to the `untilDay`th, unless a card was made
 // this month (the stamp), the month just closed and its total, as the card's bar for it
 // (in December, the year so far: see cardNudgeOpen).
-// Like the card, months and days are those of the sessions' UTC start; a month with
-// sessions on fewer than 7 days shows nothing, which keeps a near-empty card unadvertised.
+// Like the card, it reads slices (slicesOf: each session's CO2 where it was emitted) by local
+// day and month; a month with CO2 on fewer than 7 days shows nothing, which keeps a
+// near-empty card unadvertised.
 // In December it is the year so far instead, and it stays the whole month: the card
 // covers the calendar year, and that is the month to look back on it. In January, over
 // the usual first days, it is the year just ended, which the card then covers by
@@ -242,9 +243,9 @@ export function cardNudge(
     const yearDays = new Set<string>();
     let yearGrams = 0;
     for (const row of rows) {
-      const day = new Date(row.at).toISOString().slice(0, 10);
+      const day = dayKey(row.at);
       if (day.slice(0, 4) !== year) continue;
-      yearDays.add(day);
+      if (row.grams > 0) yearDays.add(day);
       yearGrams += row.grams;
     }
     if (yearDays.size < CARD_NUDGE_MIN_DAYS || !(yearGrams > 0)) return null;
@@ -255,9 +256,9 @@ export function cardNudge(
   const days = new Set<string>();
   let grams = 0;
   for (const row of rows) {
-    const day = new Date(row.at).toISOString().slice(0, 10);
+    const day = dayKey(row.at);
     if (day.slice(0, 7) !== key) continue;
-    days.add(day);
+    if (row.grams > 0) days.add(day);
     grams += row.grams;
   }
   if (days.size < CARD_NUDGE_MIN_DAYS || !(grams > 0)) return null;

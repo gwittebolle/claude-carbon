@@ -256,7 +256,42 @@ rescan >/dev/null
 CLAUDE_CARBON_DB="$DB" bash "$RECOMPUTE" >/dev/null 2>&1
 check "frozen: the row, its timed and its hours untouched by Stop hook, rescan and recompute" "${BEFORE}|0" "$(q "SELECT group_concat(session_id || co2_grams || output_tokens || COALESCE(timed, '')) FROM sessions;")|$(q "SELECT COUNT(*) FROM session_hours;")"
 
-# ---------------------------------------------------------------- 5. the schema
+# ---------------------------------------------------------------- 5. the readers, local time
+# One session, begun 31 October 20:00 UTC and resumed 1 November 10:00 UTC, recorded by the
+# rescan (it starts at its first message). The card of November: in UTC only the second
+# hour, and no session begun in it; at UTC+9 both hours fall on 1 November, and the session
+# with them.
+setup readers
+{
+  msg r1 2026-10-31T20:00:00Z claude-opus-5 100000 0 0 1000
+  msg r2 2026-11-01T10:00:00Z claude-opus-5 300000 0 0 3000
+} > "${PROJ}/${A}.jsonl"
+rescan >/dev/null
+card_totals() {
+  TZ="$1" HOME="$TMPROOT" TMPDIR="$TMPROOT" CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" \
+    CLAUDE_CARBON_EXPORT_DIR="${TMPROOT}/out" CLAUDE_CARBON_LOCALE=en_US CLAUDE_CARBON_NO_OPEN=1 CLAUDE_CARBON_BROWSER=none \
+    bash "${REPO_DIR}/scripts/generate-report.sh" --since 2026-11-01 --until 2026-12-01 2>&1 | grep '^Totals since' | sed 's/ · \$.*· / · /'
+}
+# The card needs node (its monthly bars): without it, these checks are skipped
+if command -v node >/dev/null 2>&1; then
+  check "card in UTC: November holds the hour emitted in it, no session begun in it" "Totals since 2026-11-01, up to November 30, 2026: 28 g CO2e · 0 sessions" "$(card_totals UTC0)"
+  check "card at UTC+9: both hours and the session fall in November" "Totals since 2026-11-01, up to November 30, 2026: 38 g CO2e · 1 sessions" "$(card_totals JST-9)"
+  check "card: a date that is not YYYY-MM-DD is refused" "1" "$(CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "${REPO_DIR}/scripts/generate-report.sh" --since "2026-11-01' OR 1=1 --" >/dev/null 2>&1; echo $?)"
+  check "card: a date that does not exist is refused" "1|1" "$(CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "${REPO_DIR}/scripts/generate-report.sh" --since 2026-13-01 >/dev/null 2>&1; echo $?)|$(CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "${REPO_DIR}/scripts/generate-report.sh" --until 2026-02-30 >/dev/null 2>&1; echo $?)"
+else
+  echo "SKIP card checks: node not available"
+fi
+# The shared SQL: the slices add up to the sessions, and a database without the hours reads
+# every session at its start
+check "slices add up to the sessions" "$(q "SELECT ROUND(SUM(co2_grams), 3) FROM sessions;")" "$(q "$(cc_slices_with "$DB") SELECT ROUND(SUM(co2_grams), 3) FROM slices;")"
+OLD="${TMPROOT}/old.db"
+sqlite3 "$OLD" "$SCHEMA INSERT INTO sessions (session_id, co2_grams, started_at) VALUES ('x', 5, '2026-11-02T10:00:00Z');"
+check "an older database: every session at its start" "5.0|$(sqlite3 "$OLD" "SELECT CAST(strftime('%s', '2026-11-02T10:00:00Z') AS INTEGER);")" "$(sqlite3 "$OLD" "$(cc_slices_with "$OLD") SELECT co2_grams || '|' || at FROM slices;")"
+# A database that does not answer the probe: read at the start, and said so by the status
+check "a probe left unanswered: the start-only reading, status 1" "${CC_SQL_SLICES_START}|1" "$(cc_slices_with "${TMPROOT}/no-such-dir/carbon.db" 100 | sed 's/^WITH //'; echo "|${PIPESTATUS[0]}")"
+check "local midnight bounds" "$(TZ=JST-9 sqlite3 :memory: "SELECT CAST(strftime('%s', '2026-11-01T00:00:00+09:00') AS INTEGER);")" "$(TZ=JST-9 sqlite3 :memory: "SELECT $(cc_local_epoch 2026-11-01);")"
+
+# ---------------------------------------------------------------- 6. the schema
 check "timed and session_hours added to an older database" "1|1" "$(q "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'timed';")|$(q "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'session_hours';")"
 
 echo ""
