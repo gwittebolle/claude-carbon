@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-08
+
+### feat: the pane dates a session's CO2 by the hour it ran
+
+A session that ran over midnight, or was resumed days later, put all its CO2 on the day it
+began: on the author's history, about 44% of the daily CO2 sat on another day than it was
+emitted. Each message now counts at the hour of its timestamp. The Stop hook and the rescan
+store a session's tokens, CO2 and cost per UTC hour and model (`session_hours`), in the
+transaction that writes its row, and `hours-history.tsv` carries them to the `/carbon-panel`
+pane, which reads them in local time: its stripes, totals, comparison and detail put the CO2
+where it was emitted, and still count each session once, where it began. The first rescan
+dates the rows recorded before that span several local days while their transcripts are on
+disk, spread to their stored CO2 (14.2 kg of the author's October moved to November). Frozen
+rows are never dated. `recompute.sh` re-prices the hours with the rest. The usage cache moves
+to version 3, read again once. Proposed by lkndl in #103. No factor or price changes.
+
 ## 2026-12-07
 
 ### fix: a forked session no longer counts the messages it copies

@@ -171,6 +171,10 @@ import {
   cardNudge,
   cardNudgeOpen,
   cardYear,
+  hoursPathOf,
+  liveHours,
+  parseHours,
+  slicesOf,
 } from "../hooks/mod/lib/sessions.ts";
 import { carEquivalence, equivalenceSet } from "../hooks/mod/lib/equiv.ts";
 
@@ -1316,6 +1320,58 @@ check("headline", plainText(periodHeadline(901200, "fr")), "901,2 kgCO₂ sur la
 check("date with year", plainText(dateLabel(now, "day", "fr", true)), "12 oct. 2026");
 check("project bar", plainText(projectBarLine("carbonara", 103500, 0.41, "fr")), "███████ 41 % carbonara · 103,5 kgCO₂");
 check("stripe title week", plainText(stripeTitle(now, "week", 1234, 3, "fr")), "semaine du 12 oct. · 1,2 kgCO₂ · 3 sessions");
+
+// ── Sessions dated by the hour (hours-history.tsv) ──
+{
+  const H = 3_600_000;
+  const t0 = new Date(2026, 9, 5, 22).getTime(); // Mon 5 Oct 22:00, local
+  const hrow = (id, at, grams, extra = {}) => ({ id, at, grams, version: 2, project: "p", usd: null, model: "claude-opus-5", tokens: null, ...extra });
+  check("hours path beside the history", hoursPathOf("/c/claude-carbon/sessions-history.tsv"), "/c/claude-carbon/hours-history.tsv");
+  const parsed = parseHours(`a\t${t0 / 1000}\t3\t0.3\t1\t2\t3\t4\na\t${(t0 + 2 * H) / 1000}\t1\t\t\nbad\tx\t1\nb\t${t0 / 1000}\t-1\n\n`);
+  check("hours: lines per session", parsed.get("a")?.length, 2);
+  check("hours: a bad line skipped", parsed.has("bad") || parsed.has("b"), false);
+  check("hours: tokens read", JSON.stringify(parsed.get("a")?.[0].tokens), JSON.stringify({ input: 1, cacheWrite: 2, cacheRead: 3, output: 4 }));
+  check("hours: no cost, no tokens", `${parsed.get("a")?.[1].usd}/${parsed.get("a")?.[1].tokens}`, "null/null");
+  // A session of 40 g begun Monday 22:00, whose file hours (stale: 3 + 1) give the shape
+  const s = hrow("a", t0, 40, { usd: 4 });
+  const sl = slicesOf([s], parsed);
+  check("slices: one per hour", sl.length, 2);
+  check("slices: scaled to the session's line", sl.map((x) => x.grams).join(" "), "30 10");
+  check("slices: the cost by its own share", sl.map((x) => x.usd).join(" "), "4 0");
+  check("slices: a session without hours stays at its start", slicesOf([hrow("z", t0, 5)], parsed)[0].at, t0);
+  // 7 days to Thursday: a session begun 8 days before, with an hour yesterday
+  const thu = new Date(2026, 9, 15, 12).getTime();
+  const old = hrow("o", thu - 8 * 24 * H, 100);
+  const oh = new Map([["o", [{ at: thu - 8 * 24 * H, grams: 60, usd: null, tokens: null }, { at: thu - 24 * H, grams: 40, usd: null, tokens: null }]]]);
+  const slo = slicesOf([old], oh);
+  const w7 = windowOf({ range: "7d" }, slo, thu);
+  const tot = periodTotal([old], w7, slo);
+  check("7 days: the CO2 emitted yesterday, no session begun in them", `${tot.grams}/${tot.sessions}`, "40/0");
+  const b7 = bars([old], w7, slo);
+  check("7 days: yesterday's stripe holds it", b7.filter((b) => b.grams > 0).map((b) => `${b.grams}/${b.sessions}`).join(" "), "40/0");
+  const before = previousTotal([old], w7, { range: "7d" }, slo);
+  check("against before: the CO2 of the days before", `${before.grams}/${before.sessions}`, "60/1");
+  const wall = windowOf({ range: "all" }, slo, thu);
+  check("whole history: the stripes add up to the sessions", bars([old], wall, slo).reduce((x, b) => x + b.grams, 0), 100);
+  // The running session: its file hours, then what it counted since at now
+  const fileRow = hrow("live", t0, 10, { usd: 1 });
+  const fh = [{ at: t0, grams: 2, usd: 0.2, tokens: null }, { at: t0 + H, grams: 3, usd: 0.3, tokens: null }];
+  const lh = liveHours(fileRow, fh, { grams: 16, usd: 1.6, tokens: null }, thu);
+  check("live: file hours scaled to its line, the rest at now", lh.map((h) => `${Math.round(h.grams * 10) / 10}@${h.at === thu ? "now" : (h.at - t0) / H}`).join(" "), "4@0 6@1 6@now");
+  const low = liveHours(fileRow, fh, { grams: 5, usd: null, tokens: null }, thu);
+  check("live: a total below the file's (a /resume) keeps the file's hours where they were", low.map((h) => Math.round(h.grams * 10) / 10).join(" "), "4 6");
+  check("live: no file hours, none", liveHours(fileRow, undefined, { grams: 16, usd: null, tokens: null }, thu), undefined);
+  // Detail: an hour of Haiku only inside an Opus session is kept with its session
+  const tk = { input: 0, cacheWrite: 1_000_000, cacheRead: 10_000_000, output: 100_000 };
+  const exp = ((tk.cacheWrite * 1 + tk.cacheRead * DETAIL_FACTORS.cacheReadFactor + tk.output * weightsOf("claude-opus-5", DETAIL_FACTORS).output) * DETAIL_FACTORS.models.opus.input) / 1e6;
+  const mixed = hrow("m", t0, exp, { tokens: tk });
+  const mh = new Map([["m", [
+    { at: t0, grams: exp * 0.99, usd: null, tokens: { input: 0, cacheWrite: 990_000, cacheRead: 9_900_000, output: 99_000 } },
+    { at: t0 + H, grams: exp * 0.01, usd: null, tokens: { input: 0, cacheWrite: 10_000, cacheRead: 100_000, output: 1_000 } },
+  ]]]);
+  const det = periodDetail([mixed], { start: t0 + H, end: t0 + 2 * H, step: "day" }, DETAIL_FACTORS, slicesOf([mixed], mh));
+  check("detail: a session judged whole, only its hour in the period added", `${det?.sessions}/${det?.sessionsInPeriod}/${Math.round((det?.grams ?? 0) / exp * 100)}`, "1/1/1");
+}
 
 console.log(`${checks - failures}/${checks} checks passed`);
 process.exit(failures === 0 ? 0 : 1);

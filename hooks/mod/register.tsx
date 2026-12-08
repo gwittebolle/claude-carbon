@@ -149,6 +149,8 @@ import {
   folderName,
   panelSite,
   historyPath,
+  hoursPathOf,
+  liveHours,
   newestRelease,
   updateFlagPaths,
   statePath,
@@ -164,6 +166,7 @@ import {
   dayKey,
   parseDay,
   parseHistory,
+  parseHours,
   pastSessions,
   periodTotal,
   previousTotal,
@@ -171,9 +174,10 @@ import {
   MIN_STRIPES,
   colourMedian,
   sessionMedian,
+  slicesOf,
   windowOf,
 } from "./lib/sessions.ts";
-import type { SessionRow } from "./lib/sessions.ts";
+import type { HourRow, SessionRow } from "./lib/sessions.ts";
 import { carEquivalence, equivalenceSet } from "./lib/equiv.ts";
 import type { CarEquivalence } from "./lib/equiv.ts";
 
@@ -321,6 +325,8 @@ const pane: {
   newer: string | null;
   sessionId: string | null;
   rows: SessionRow[] | null | undefined;
+  // The sessions dated by the hour (hours-history.tsv), by session; empty without the file
+  hours: Map<string, HourRow[]>;
   walkTimer: { cancel: () => void } | null;
   // Bumped by every start and stop of the walk: a step begun under an older one stops,
   // so two chains never run at once and a stopped walk never draws again.
@@ -356,6 +362,7 @@ const pane: {
   newer: null,
   sessionId: null,
   rows: undefined,
+  hours: new Map(),
   walkTimer: null,
   walkRun: 0,
   project: "",
@@ -446,6 +453,14 @@ async function loadPaneHistory($: EngineInterface) {
     pane.rows = typeof text === "string" ? parseHistory(text) : null;
   } catch {
     pane.rows = null;
+  }
+  // The hours beside it; none (an older hook, no session dated yet) keeps every session at
+  // its start
+  try {
+    const text = await $.fs.read(hoursPathOf(pane.historyFile));
+    pane.hours = typeof text === "string" ? parseHours(text) : new Map();
+  } catch {
+    pane.hours = new Map();
   }
 }
 
@@ -1192,23 +1207,40 @@ export const register: Register = (on, options) => {
       const rows = isLive
         ? [
             ...past,
-            {
-              id: pane.sessionId ?? "current",
-              at: own?.at ?? now,
-              grams: total.grams,
-              version: CURRENT_VERSION,
-              project: own?.project ?? pane.project,
-              usd: total.usd ?? null,
-              model: own?.model ?? "",
-              // The running session's tokens counted live, or as the file last saw them
-              tokens: total.tokens ?? own?.tokens ?? null,
-            },
+            // A live count below the file's (it started over, after a /resume in the same
+            // process) is not the session's total: the file's is
+            own !== undefined && total.grams < own.grams
+              ? { ...own, version: CURRENT_VERSION, project: own.project || pane.project }
+              : {
+                  id: pane.sessionId ?? "current",
+                  at: own?.at ?? now,
+                  grams: total.grams,
+                  version: CURRENT_VERSION,
+                  project: own?.project ?? pane.project,
+                  usd: total.usd ?? null,
+                  model: own?.model ?? "",
+                  // The running session's tokens counted live, or as the file last saw them
+                  tokens: total.tokens ?? own?.tokens ?? null,
+                },
           ]
         : past;
+      // Each session's CO2 where it was emitted: spread over its hours when the file dates it
+      // by the hour, the running one with what it counted since at now
+      const ownHours = isLive
+        ? liveHours(
+            own,
+            own === undefined ? undefined : pane.hours.get(own.id),
+            { grams: total.grams, usd: total.usd ?? null, tokens: total.tokens ?? null },
+            now,
+          )
+        : undefined;
+      const hours =
+        ownHours === undefined ? pane.hours : new Map(pane.hours).set(pane.sessionId ?? "current", ownHours);
+      const slices = slicesOf(rows, hours);
       // The window the view covers, and one stripe per day, week or month across all of
       // it: the stripes always match the period picked.
-      const w = windowOf(view, rows, now);
-      const list = pane.rows === null ? [] : bars(rows, w);
+      const w = windowOf(view, slices, now);
+      const list = pane.rows === null ? [] : bars(rows, w, slices);
       // The stripes measure the periods against each other, the one still filling (today,
       // this week, this month) left out of the median.
       const bm = barMedian(list.slice(0, -1));
@@ -1258,8 +1290,8 @@ export const register: Register = (on, options) => {
         isChosen ? { variant: "primary" as const } : { dimColor: true };
       const sessionText = total.grams > 0 ? currentLine(total.grams, sm, lang) : waitingText(lang);
       const hasStripes = pane.rows !== null && stripes.length > 0;
-      // Periods with sessions in them: below three, the stripes say they are coming
-      const filledStripes = shown.filter((b) => b.sessions > 0).length;
+      // Periods with CO2 in them: below three, the stripes say they are coming
+      const filledStripes = shown.filter((b) => b.grams > 0).length;
       const withYear = w.end - w.start > 300 * 86_400_000;
       const firstShown = shown[0];
       const dates =
@@ -1372,9 +1404,10 @@ export const register: Register = (on, options) => {
 
       // The period summed, its change against the same length of time before (green
       // when it fell, red when it rose), then what the person chose to see with it.
-      const totals = pane.rows === null ? null : periodTotal(rows, w);
-      const hasTotals = totals !== null && totals.sessions > 0;
-      const previous = blocks.compare ? previousTotal(rows, w, view) : null;
+      const totals = pane.rows === null ? null : periodTotal(rows, w, slices);
+      // A period can hold CO2 from a session begun before it, and no session of its own
+      const hasTotals = totals !== null && (totals.sessions > 0 || totals.grams > 0);
+      const previous = blocks.compare ? previousTotal(rows, w, view, slices) : null;
       const change =
         hasTotals && totals !== null && previous !== null
           ? compareText(totals.grams, previous.grams, view.range, lang)
@@ -1507,7 +1540,7 @@ export const register: Register = (on, options) => {
       // stacked bars (tokens, then CO2 and energy, whose shares are the same), then a
       // line per kind under its colour key
       const detail =
-        blocks.detail && hasTotals && pane.rows !== null ? periodDetail(rows, w, factors) : null;
+        blocks.detail && hasTotals && pane.rows !== null ? periodDetail(rows, w, factors, slices) : null;
       const detailBar = (bar: "tokens" | "co2") =>
         detail !== null && (
           <Box flexDirection="column">

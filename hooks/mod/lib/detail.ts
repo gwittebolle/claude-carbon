@@ -55,32 +55,49 @@ export function weightsOf(model: string, factors: Factors): TokenSplit {
   };
 }
 
-// The period's detail, or null when none of its sessions carries its tokens yet
+// The period's detail, or null when none of its sessions carries its tokens yet. With
+// slices (slicesOf), a session is kept or left out as a whole, from its own line, then only
+// its slices inside the period are added: an hour of one model inside a session of another
+// is never judged on its own.
 export function periodDetail(
   rows: readonly SessionRow[],
   w: Window,
   factors: Factors,
+  slices: readonly SessionRow[] = rows,
 ): Detail | null {
-  const inPeriod = rows.filter((r) => r.at >= w.start && r.at <= w.end);
+  const inW = (r: SessionRow) => r.at >= w.start && r.at <= w.end;
   const tokens: TokenSplit = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
   const grams: TokenSplit = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
-  let sessions = 0;
-  for (const r of inPeriod) {
+  // The sessions whose stored CO2 still matches their tokens under today's factors
+  const kept = new Set<string>();
+  for (const r of rows) {
     if (r.tokens === null) continue;
     const wt = weightsOf(r.model, factors);
-    const weighted = KINDS.map((k) => r.tokens![k] * wt[k]);
-    const sum = weighted.reduce((s, v) => s + v, 0);
+    const sum = KINDS.reduce((s, k) => s + r.tokens![k] * wt[k], 0);
     // The CO2 these tokens make with today's factors, in grams
     const expected = (sum * factors.models[family(r.model)].input) / 1e6;
     if (!(expected > 0)) continue;
     const ratio = r.grams / expected;
     if (ratio < MIN_RATIO || ratio > MAX_RATIO) continue;
-    sessions += 1;
+    kept.add(r.id);
+  }
+  const counted = new Set<string>();
+  const inPeriod = new Set<string>();
+  for (const r of slices) {
+    if (!inW(r)) continue;
+    inPeriod.add(r.id);
+    if (!kept.has(r.id) || r.tokens === null) continue;
+    const wt = weightsOf(r.model, factors);
+    const weighted = KINDS.map((k) => r.tokens![k] * wt[k]);
+    const sum = weighted.reduce((s, v) => s + v, 0);
+    if (!(sum > 0)) continue;
+    counted.add(r.id);
     KINDS.forEach((k, i) => {
       tokens[k] += r.tokens![k];
       grams[k] += (r.grams * (weighted[i] ?? 0)) / sum;
     });
   }
+  const sessions = counted.size;
   if (sessions === 0) return null;
   const totalTokens = KINDS.reduce((s, k) => s + tokens[k], 0);
   const totalGrams = KINDS.reduce((s, k) => s + grams[k], 0);
@@ -97,7 +114,7 @@ export function periodDetail(
     grams: totalGrams,
     wh: totalGrams / GRID_G_PER_WH,
     sessions,
-    sessionsInPeriod: inPeriod.length,
+    sessionsInPeriod: inPeriod.size,
   };
 }
 

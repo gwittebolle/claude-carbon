@@ -766,12 +766,13 @@ export function methodologyLabel(lang: Lang): string {
   return lang === "fr" ? "Lire la méthodologie" : "Read the methodology";
 }
 
-// When some sessions of the period are left out: stored with older factors, or the
-// running one before its first answer
+// When some sessions that emitted in the period are left out: stored with older factors,
+// or the running one before its first answer. Counted by their CO2 in the period, not by
+// where they began: a session begun before it is in the detail too.
 export function detailCoverage(n: number, total: number, lang: Lang): string {
   return lang === "fr"
-    ? `Sur ${n} des ${total} sessions de la période${NBSP}: les autres ont été enregistrées avec des facteurs plus anciens.`
-    : `Over ${n} of the period's ${total} sessions: the others were recorded with older factors.`;
+    ? `Sur ${n} des ${total} sessions qui ont émis dans la période${NBSP}: les autres ont été enregistrées avec des facteurs plus anciens.`
+    : `Over ${n} of the ${total} sessions with CO₂ in the period: the others were recorded with older factors.`;
 }
 
 // Before the hook has written the tokens by kind: after the next answer

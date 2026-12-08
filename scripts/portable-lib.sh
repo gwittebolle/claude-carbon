@@ -672,6 +672,13 @@ CC_AGENT_USAGE_DDL="CREATE TABLE IF NOT EXISTS agent_usage (session_id TEXT NOT 
 # another session also has, once recorded, puts a session settled at 0 back to NULL (the
 # trigger), so the rescan looks at it again: it may be a copy found late.
 CC_SESSION_STARTS_DDL="CREATE TABLE IF NOT EXISTS session_starts (start_key TEXT NOT NULL, session_id TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (start_key, session_id)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS idx_session_starts_session ON session_starts(session_id); CREATE TRIGGER IF NOT EXISTS session_starts_shared AFTER INSERT ON session_starts BEGIN UPDATE sessions SET replay_n = NULL WHERE replay_n = 0 AND COALESCE(frozen, 0) = 0 AND session_id <> NEW.session_id AND session_id IN (SELECT session_id FROM session_starts WHERE start_key = NEW.start_key); END;"
+# session_hours: a session's tokens, CO2 and cost per UTC hour (hour_start, epoch seconds) and
+# model, each message under the hour it ran, written with the row and only by a writer that
+# sets sessions.timed = 1. A row with timed 0 (none yet, or rewritten by an older writer that
+# does not know the table: its INSERT OR REPLACE resets the column, like agents_collected) or
+# 2 (the rescan could not date it) is read at its start. Per model, so recompute.sh re-prices
+# them as it does session_models. Frozen rows never get any.
+CC_SESSION_HOURS_DDL="CREATE TABLE IF NOT EXISTS session_hours (session_id TEXT NOT NULL, hour_start INTEGER NOT NULL, model TEXT NOT NULL, input_tokens INTEGER DEFAULT 0, cache_creation_tokens INTEGER DEFAULT 0, cache_creation_1h_tokens INTEGER DEFAULT 0, cache_read_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cost_usd REAL DEFAULT 0, co2_grams REAL DEFAULT 0, PRIMARY KEY (session_id, hour_start, model)) WITHOUT ROWID;"
 CC_SESSION_MODELS_DDL="CREATE TABLE IF NOT EXISTS session_models (session_id TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER DEFAULT 0, cache_creation_tokens INTEGER DEFAULT 0, cache_creation_1h_tokens INTEGER DEFAULT 0, cache_read_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cost_usd REAL DEFAULT 0, co2_grams REAL DEFAULT 0, PRIMARY KEY (session_id, model));"
 # frozen = 1 marks a row nothing rewrites: no rebuild, no recompute, no Stop hook (a
 # resumed session). For figures already published; nothing in the tool sets it. Any value
@@ -680,16 +687,16 @@ CC_SESSION_MODELS_DDL="CREATE TABLE IF NOT EXISTS session_models (session_id TEX
 CC_NOT_FROZEN="COALESCE(frozen, 0) = 0"
 cc_ensure_schema() {
   local db="$1" probe col
-  probe="$(cc_sql -cmd ".timeout 5000" "$db" "SELECT (SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name IN ('cache_read_tokens','cache_creation_tokens','methodology_version','excluded','git_branch','cache_creation_1h_tokens','output_context_sum','agents_collected','frozen','replay_n')) || '|' || (SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'trigger') AND name IN ('session_models', 'agent_usage', 'session_starts', 'session_starts_shared'));" 2>/dev/null)" || probe=""
-  [ "$probe" = "10|4" ] && return 0
+  probe="$(cc_sql -cmd ".timeout 5000" "$db" "SELECT (SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name IN ('cache_read_tokens','cache_creation_tokens','methodology_version','excluded','git_branch','cache_creation_1h_tokens','output_context_sum','agents_collected','frozen','replay_n','timed')) || '|' || (SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'trigger') AND name IN ('session_models', 'agent_usage', 'session_starts', 'session_starts_shared', 'session_hours'));" 2>/dev/null)" || probe=""
+  [ "$probe" = "11|5" ] && return 0
   for col in "cache_read_tokens INTEGER DEFAULT 0" "cache_creation_tokens INTEGER DEFAULT 0" \
              "methodology_version INTEGER DEFAULT 1" "excluded INTEGER DEFAULT 0" \
              "git_branch TEXT DEFAULT ''" "cache_creation_1h_tokens INTEGER DEFAULT 0" \
              "output_context_sum INTEGER DEFAULT 0" "agents_collected INTEGER DEFAULT 0" \
-             "frozen INTEGER DEFAULT 0" "replay_n INTEGER"; do
+             "frozen INTEGER DEFAULT 0" "replay_n INTEGER" "timed INTEGER DEFAULT 0"; do
     sqlite3 -cmd ".timeout 5000" "$db" "ALTER TABLE sessions ADD COLUMN ${col};" >/dev/null 2>&1 || true
   done
-  sqlite3 -cmd ".timeout 5000" "$db" "$CC_SESSION_MODELS_DDL $CC_AGENT_USAGE_DDL $CC_SESSION_STARTS_DDL" >/dev/null 2>&1 || true
+  sqlite3 -cmd ".timeout 5000" "$db" "$CC_SESSION_MODELS_DDL $CC_AGENT_USAGE_DDL $CC_SESSION_STARTS_DDL $CC_SESSION_HOURS_DDL" >/dev/null 2>&1 || true
 }
 
 # cc_collect_subagents <session-dir>: the session's subagent transcripts into the
@@ -749,7 +756,12 @@ cc_sql_script() {
   printf '%s\n' "${out//$'\r'/}"
 }
 
-# cc_export_sessions <db>: write sessions-history.tsv next to the DB, one line per
+# cc_export_sessions <db>: write hours-history.tsv, then sessions-history.tsv, next to the DB.
+# hours-history.tsv: one line per session dated by the hour (timed = 1) and UTC hour, all
+# models summed, sorted by session then hour: session id, hour start in epoch seconds, grams of
+# CO2, cost in dollars, then the tokens by kind (uncached input, cache write, cache read,
+# output). The pane spreads each session over its hours with it.
+# sessions-history.tsv: one line per
 # session with CO2, oldest first: session id, start time in epoch seconds, grams of CO2,
 # methodology version, project (its folder's name, tabs and line breaks made spaces),
 # API-price cost in dollars (empty when unknown), dominant model, then the tokens by kind
@@ -761,7 +773,18 @@ cc_sql_script() {
 # failed query leaves the previous file in place. No rows gives an empty file, which the
 # pane reads as an empty history.
 cc_export_sessions() {
-  local db="$1" out tmp
+  local db="$1" out tmp hours
+  # The hours first, so the pane never reads a session line newer than its hours file. A
+  # database without the table (older, or not migrated yet) leaves the previous file.
+  hours="$(dirname "$db")/hours-history.tsv"
+  tmp="${hours}.tmp.$$"
+  if sqlite3 -readonly -cmd ".timeout 5000" -separator "$(printf '\t')" "$db" \
+    "SELECT h.session_id, h.hour_start, ROUND(SUM(h.co2_grams), 4), ROUND(SUM(h.cost_usd), 6), MAX(SUM(h.input_tokens) - SUM(h.cache_creation_tokens), 0), SUM(h.cache_creation_tokens), SUM(h.cache_read_tokens), SUM(h.output_tokens) FROM session_hours h JOIN sessions s ON s.session_id = h.session_id WHERE COALESCE(s.timed, 0) = 1 AND COALESCE(s.excluded, 0) = 0 AND s.co2_grams > 0 AND strftime('%s', s.started_at) IS NOT NULL GROUP BY h.session_id, h.hour_start ORDER BY h.session_id, h.hour_start;" \
+    >"$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$hours" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
   out="$(dirname "$db")/sessions-history.tsv"
   tmp="${out}.tmp.$$"
   if sqlite3 -readonly -cmd ".timeout 5000" -separator "$(printf '\t')" "$db" \
@@ -870,6 +893,10 @@ cc_is_excluded_model() {
 #   {f, bad, main, dom, b, t0, t1, m: [[model, input, cache write, cache write 1h,
 #                                        cache read, output, output x context], ...]}
 # (bad: lines that did not parse, raw reading only; t0, t1: first and last timestamps).
+# Every file line has h, its tokens per UTC hour and model: [["YYYY-MM-DDTHH", model, input,
+# cache write, cache write 1h, cache read, output], ...], each message under the hour of its
+# timestamp ("" for a message whose timestamp is missing or not plain UTC; plain string tests,
+# a regex on every message costing the Stop hook more; CC_AWK_PRICE checks the hour's digits).
 # The main transcript's line also has ks, its start keys (see "Replayed messages"), and sk,
 # the tokens of the messages left out as replayed: $skipn, when above 0, leaves out its
 # first $skipn assistant messages (distinct keys, in the order they first appear).
@@ -882,6 +909,9 @@ cc_is_excluded_model() {
 #   D  <tokens>   the replayed messages left out (input + cache write + cache read + output)
 #   M  <model> <input> <cache write> <cache write 1h> <cache read> <output> <output x context>
 #      <fin> <fout> <crf> <pin> <pout> <cwm> <cwm1h> <crm>
+#   H  <YYYY-MM-DDTHH> <model> <input> <cache write> <cache write 1h> <cache read> <output>
+#      one per UTC hour and model; a message with no usable timestamp goes to the session's
+#      first hour
 # Both programs stay inline (a .jq file checked out with CRLF by Git for Windows is refused
 # by jq 1.7.1) and use nothing newer than jq 1.6 (Ubuntu 22.04, Debian 11).
 CC_JQ_FILE_USAGE='
@@ -933,7 +963,13 @@ def ck: (.id | tostring) + "|" + (.rid | tostring);
     t1: ($ts | last // ""),
     m: [ $d | map(if .model == "" then .model = $dm else . end) | group_by(.model)[]
          | [ .[0].model, (map(.it) | add), (map(.cw) | add), (map(.cw1h) | add),
-             (map(.cr) | add), (map(.out) | add), (map(.out * (.it + .cw + .cr)) | add) ] ] }
+             (map(.cr) | add), (map(.out) | add), (map(.out * (.it + .cw + .cr)) | add) ] ],
+    h: ( reduce ($d[] | (if .model == "" then .model = $dm else . end)
+                      | [ ([(.ts | if length >= 20 and .[4:5] == "-" and .[10:11] == "T" and .[13:14] == ":" and endswith("Z") then .[0:13] else "" end),
+                            .model] | tojson), . ]) as [$k, $e]
+           ({}; .[$k] = ((.[$k] // [0, 0, 0, 0, 0])
+                         | [.[0] + $e.it, .[1] + $e.cw, .[2] + $e.cw1h, .[3] + $e.cr, .[4] + $e.out]))
+         | to_entries | map((.key | fromjson) + .value) ) }
   + ( if $file == $main
       then { ks: ( reduce (.[] | select(.cb == true or (.u == true and .id != null and .rid != null))) as $e
                      ({a: true, k: []};
@@ -958,7 +994,14 @@ CC_JQ_MERGE_USAGE='
     | select(.it + .cw + .cr + .out > 0)
     | . as $r
     | (.model | cc_params($f[0]; $p[0]) | cc_param_cols) as $pc
-    | (["M", $r.model, $r.it, $r.cw, $r.cw1h, $r.cr, $r.out, $r.octx] + $pc) | @tsv )
+    | (["M", $r.model, $r.it, $r.cw, $r.cw1h, $r.cr, $r.out, $r.octx] + $pc) | @tsv ),
+  ( [$files[] | (.h // [])[]] as $hs
+    | ([$hs[] | .[0] | select(length > 0)] | min // "") as $h0
+    | $hs | map(if .[0] == "" then .[0] = $h0 else . end)
+    | group_by([.[0], .[1]])[]
+    | [.[0][0], .[0][1], (map(.[2]) | add), (map(.[3]) | add), (map(.[4]) | add), (map(.[5]) | add), (map(.[6]) | add)]
+    | select(.[2] + .[3] + .[5] + .[6] > 0)
+    | (["H"] + .) | @tsv )
 '
 
 # The CO2 and cost of one row, the formulas of METHODOLOGY.md (same expressions and
@@ -967,9 +1010,13 @@ CC_JQ_MERGE_USAGE='
 #   cost = (input * pin + cw_1h * (pin * cwm1h) + cw_5m * (pin * cwm)
 #           + cache_read * (pin * crm) + output * pout) / 1e6
 # cw_1h is clamped to the total write; an excluded model keeps its tokens at 0 CO2, 0 cost.
-# Input: the M lines with a trailing excluded flag. Output, tab-separated:
+# Input: the M lines with a trailing excluded flag, then the H lines. Output, tab-separated:
 #   R  <model> <input + cache write> <cache write> <cache write 1h> <cache read> <output> <co2> <cost>
 #   T  <input + cache write> <cache write> <cache write 1h> <cache read> <output> <output x context> <co2> <cost>
+#   Y  <YYYY-MM-DDTHH> <model> <input + cache write> <cache write> <cache write 1h> <cache read> <output> <co2> <cost>
+# Y lines, after T, price each H line with its model's M parameters and exclusion, CO2 to 6
+# decimals and cost to 8, so their sum stays within 5e-5 g of the model's R line. All or
+# nothing: an hour that is not YYYY-MM-DDTHH, or a model with no M line, means no Y line.
 # Token counts go through %.0f, not %d: a long session's cache reads pass 2^31.
 CC_AWK_PRICE='
 BEGIN { FS = "\t"; OFS = "\t" }
@@ -986,15 +1033,35 @@ $1 == "M" {
   print "R", $2, sprintf("%.0f", it + cw), sprintf("%.0f", cw), sprintf("%.0f", cw1h), sprintf("%.0f", cr), sprintf("%.0f", out), co2, cost
   t_in += it + cw; t_cw += cw; t_cw1h += cw1h; t_cr += cr; t_out += out; t_octx += octx
   t_co2 += co2; t_cost += cost
+  P[$2] = 1; P_fin[$2] = fin; P_fout[$2] = fout; P_crf[$2] = crf; P_pin[$2] = pin; P_pout[$2] = pout
+  P_cwm[$2] = cwm; P_cwm1h[$2] = cwm1h; P_crm[$2] = crm; P_ex[$2] = ex
+}
+$1 == "H" {
+  # A real hour, or no Y line at all: sqlite would turn an hour 25 into NULL and a 30
+  # February into 2 March, and the write of the whole session would fail
+  if ($2 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]$/ || !($3 in P)) { hbad = 1; next }
+  yy = substr($2, 1, 4) + 0; mo = substr($2, 6, 2) + 0; dd = substr($2, 9, 2) + 0; hh = substr($2, 12, 2) + 0
+  dim = (mo == 2) ? ((yy % 4 == 0 && (yy % 100 != 0 || yy % 400 == 0)) ? 29 : 28) : ((mo == 4 || mo == 6 || mo == 9 || mo == 11) ? 30 : 31)
+  if (mo < 1 || mo > 12 || dd < 1 || dd > dim || hh > 23) { hbad = 1; next }
+  m = $3; it = $4 + 0; cw = $5 + 0; cw1h = $6 + 0; cr = $7 + 0; out = $8 + 0
+  if (cw1h > cw) cw1h = cw
+  cw5m = cw - cw1h
+  if (P_ex[m] == "1") { co2 = "0.000000"; cost = "0.00000000" }
+  else {
+    co2  = sprintf("%.6f", ((it + cw) * P_fin[m] + cr * (P_fin[m] * P_crf[m]) + out * P_fout[m]) / 1000000)
+    cost = sprintf("%.8f", (it * P_pin[m] + cw1h * (P_pin[m] * P_cwm1h[m]) + cw5m * (P_pin[m] * P_cwm[m]) + cr * (P_pin[m] * P_crm[m]) + out * P_pout[m]) / 1000000)
+  }
+  y[++ny] = "Y" OFS $2 OFS m OFS sprintf("%.0f", it + cw) OFS sprintf("%.0f", cw) OFS sprintf("%.0f", cw1h) OFS sprintf("%.0f", cr) OFS sprintf("%.0f", out) OFS co2 OFS cost
 }
 END {
   printf "T\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.4f\t%.6f\n", t_in, t_cw, t_cw1h, t_cr, t_out, t_octx, t_co2, t_cost
+  if (!hbad) for (i = 1; i <= ny; i++) print y[i]
 }
 '
 
 # cc_session_usage <factors.json> <prices.json> <main.jsonl> [subagent.jsonl…]
-# Prints the S line, the P and D lines when there are any, one R line per model and the T
-# line (see above). CC_REPLAY_SKIP=<n> leaves out the main transcript's first n assistant
+# Prints the S line, the P and D lines when there are any, one R line per model, the T line,
+# then one Y line per hour and model (see above). CC_REPLAY_SKIP=<n> leaves out the main transcript's first n assistant
 # messages, the ones it replays from an older session (see "Replayed messages"). Fails when the
 # transcripts cannot be read at all. A subagent transcript already gone or unreadable when
 # this function starts is left out; one that disappears after that, before or while jq
@@ -1023,9 +1090,9 @@ END {
 # what CC_JQ_FILE_USAGE puts in a file line, or to how cc_usage_read reads a file, needs
 # a new CC_USAGE_CACHE_VERSION (tests/run-usage-cache-tests.sh keeps the history).
 CC_JQ_ARGV_MAX=16000
-CC_USAGE_CACHE_VERSION=2
+CC_USAGE_CACHE_VERSION=3
 cc_session_usage() {
-  local factors="$1" prices="$2" main="$3" raw_out line tag model rest exre="" rows="" s_line="" p_line="" d_line="" f
+  local factors="$1" prices="$2" main="$3" raw_out line tag model rest exre="" rows="" hrows="" s_line="" p_line="" d_line="" f
   local LC_ALL=C dir sid base mainrel cachefile="" joined="" kept="" hits="" misses=""
   local fresh="" newlines="" changed=0 attempt
   local agents=() toread=()
@@ -1098,6 +1165,7 @@ EOF
     fi
   fi
   # Exclusion is decided in bash, with grep -E as it always was: user patterns are ERE.
+  # The H lines are left out of this loop, read below in one pass.
   while IFS= read -r line; do
     tag="${line%%	*}"
     case "$tag" in
@@ -1118,12 +1186,14 @@ EOF
         ;;
     esac
   done <<EOF
-$raw_out
+$(printf '%s\n' "$raw_out" | grep -v '^H	' || true)
 EOF
   printf '%s\n' "$s_line"
   [ -z "$p_line" ] || printf '%s\n' "$p_line"
   [ -z "$d_line" ] || printf '%s\n' "$d_line"
-  printf '%s' "$rows" | LC_ALL=C awk "$CC_AWK_PRICE"
+  # The H lines in one pass: a long session has hundreds
+  hrows="$(printf '%s\n' "$raw_out" | grep '^H	' || true)"
+  { printf '%s' "$rows"; [ -z "$hrows" ] || printf '%s\n' "$hrows"; } | LC_ALL=C awk "$CC_AWK_PRICE"
 }
 
 # cc_usage_read <base> <main, relative> <file…>: the file lines (CC_JQ_FILE_USAGE) of the
@@ -1289,7 +1359,7 @@ END {
   for (k = 1; k <= n; k++) {
     p = path[k]
     if (p ~ /["\\]/ || p ~ /^\// || p ~ /^[A-Za-z]:/ || (p in badline)) continue
-    a = (p in agg) ? agg[p] : "{\"f\":\"" p "\",\"m\":[]}"
+    a = (p in agg) ? agg[p] : "{\"f\":\"" p "\",\"m\":[],\"h\":[]}"
     print "{\"p\":\"" p "\",\"s\":" sz[p] ",\"m\":" mt[p] ",\"c\":" ct[p] ",\"i\":" ino[p] ",\"a\":" a "}"
   }
 }'
@@ -1353,10 +1423,48 @@ $2
 EOF
 }
 
+# cc_session_hours_sql <session_id> <usage output> [condition] [co2 total] [cost total]: the
+# statements that replace a session's hour rows from its Y lines: DELETE, then INSERTs of at
+# most 400 rows each, every statement only when the condition holds. With totals, the rows'
+# CO2 and cost are scaled to them (the rescan dating a row priced by an older version). The
+# hour goes to sqlite as YYYY-MM-DDTHH:00:00 (UTC) and is stored in epoch seconds: no jq or awk
+# date function, which some builds lack. No Y line, no row: the caller's timed says so.
+cc_session_hours_sql() {
+  local sid cond="${3:-1}" batch head
+  sid="$(cc_sql_quote "$1")"
+  printf 'DELETE FROM session_hours WHERE session_id=%s AND (%s);\n' "$sid" "$cond"
+  head="INSERT INTO session_hours (session_id, hour_start, model, input_tokens, cache_creation_tokens, cache_creation_1h_tokens, cache_read_tokens, output_tokens, co2_grams, cost_usd) SELECT ${sid}, column1, column2, column3, column4, column5, column6, column7, column8, column9 FROM (VALUES"
+  # awk prints each batch of at most 400 rows on one line: a session of hundreds of hours
+  # costs no bash loop per row
+  while IFS= read -r batch; do
+    [ -n "$batch" ] || continue
+    printf '%s %s) WHERE (%s);\n' "$head" "$batch" "$cond"
+  done <<EOF
+$(printf '%s\n' "$2" | LC_ALL=C awk -F'\t' -v q="'" -v tg="${4:-}" -v tc="${5:-}" '
+  $1 == "Y" && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]$/ \
+    && $4 ~ /^[0-9]+$/ && $5 ~ /^[0-9]+$/ && $6 ~ /^[0-9]+$/ && $7 ~ /^[0-9]+$/ && $8 ~ /^[0-9]+$/ \
+    && $9 ~ /^[0-9.]+$/ && $10 ~ /^[0-9.]+$/ {
+    k++; h[k] = $2; m[k] = $3; it[k] = $4; cw[k] = $5; c1[k] = $6; cr[k] = $7; o[k] = $8; g[k] = $9 + 0; c[k] = $10 + 0
+    sg += g[k]; sc += c[k]
+  }
+  END {
+    fg = (tg != "" && sg > 0) ? (tg + 0) / sg : 1
+    fc = (tc != "" && sc > 0) ? (tc + 0) / sc : 1
+    for (i = 1; i <= k; i++) {
+      mm = m[i]; gsub(q, q q, mm)
+      if ((i - 1) % 400 != 0) printf ","
+      printf "(CAST(strftime(%s%%s%s, %s%s:00:00%s) AS INTEGER), %s%s%s, %s, %s, %s, %s, %s, %.6f, %.8f)", q, q, q, h[i], q, q, mm, q, it[i], cw[i], c1[i], cr[i], o[i], g[i] * fg, c[i] * fc
+      if (i % 400 == 0 || i == k) printf "\n"
+    }
+  }')
+EOF
+}
+
 # cc_parse_usage <usage output>: sets, in the caller's shell:
 #   CC_U_MODEL CC_U_BRANCH CC_U_FIRST_TS CC_U_LAST_TS   (from the S line)
 #   CC_U_IN CC_U_CW CC_U_CW1H CC_U_CR CC_U_OUT CC_U_OCTX CC_U_CO2 CC_U_COST   (the T line)
 #   CC_U_STARTS (the start keys, tab-separated, first one first) CC_U_SKIPPED (the D line)
+#   CC_U_TIMED (1 when the usage has its Y lines: the session can be dated by the hour)
 # The S line is split by hand: `read` collapses consecutive tabs, and an empty branch
 # or timestamp must stay in its column.
 # shellcheck disable=SC2034 # the CC_U_* globals are this function's output, read by the caller
@@ -1364,7 +1472,9 @@ cc_parse_usage() {
   local line rest
   CC_U_MODEL="claude-sonnet"; CC_U_BRANCH=""; CC_U_FIRST_TS=""; CC_U_LAST_TS=""
   CC_U_IN=0; CC_U_CW=0; CC_U_CW1H=0; CC_U_CR=0; CC_U_OUT=0; CC_U_OCTX=0; CC_U_CO2=0; CC_U_COST=0
-  CC_U_STARTS=""; CC_U_SKIPPED=0
+  CC_U_STARTS=""; CC_U_SKIPPED=0; CC_U_TIMED=0
+  case "$1" in *"
+Y	"*) CC_U_TIMED=1 ;; esac
   while IFS= read -r line; do
     case "$line" in
       "P	"*) CC_U_STARTS="${line#P	}" ;;
@@ -1385,7 +1495,7 @@ EOF
         ;;
     esac
   done <<EOF
-$1
+$(printf '%s\n' "$1" | grep -v '^Y	' || true)
 EOF
   [ -n "$CC_U_MODEL" ] || CC_U_MODEL="claude-sonnet"
 }

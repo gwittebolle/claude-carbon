@@ -90,6 +90,14 @@ Each deduplicated message is counted under the model that produced it (`message.
 
 The plugin's mod (`hooks/mod/`) applies the same formula, factors and model resolution to each model request as it happens, read from Claude Code's per-request `usage` instead of the transcript, and shows the CO2 of each answer. It stores nothing in `carbon.db`: the totals in reports still come from the Stop hook. Its calculation is replayed against both golden-vector files in CI.
 
+## When a session's CO2 counts
+
+Each message counts at the UTC hour of its timestamp: a subagent's by its own, one without a usable timestamp at the session's first hour, a message copied by a fork nowhere (see above). The Stop hook and the rescan store a session's tokens, CO2 and cost per hour and model (`session_hours`) in the transaction that writes its row, and mark the row (`sessions.timed`). The `/carbon-panel` pane reads them in local time, so a session that runs over midnight, or is resumed days later, puts its CO2 on the days it was emitted; it still counts once as a session, in the period it began. On the author's history, about 44% of the daily CO2 sat on another day than it was emitted, and 14.2 kg of October's 361 kg belonged to November.
+
+A row stays at its start when it was recorded before, within one local day (it lands on the right day anyway), or when its transcripts are gone. The rescan dates a row recorded before that spans several local days while its transcripts are on disk, if they still give its stored tokens; its stored CO2 and cost are spread over the hours, which give only the shape (an older version may have priced it). An older Stop hook, still running in a session opened before an update, rewrites the row without its hours: the mark goes back to 0 and the row is read at its start until the rescan dates it again. Frozen rows are never dated. `recompute.sh` re-prices the hours with the rest.
+
+Where the offset from UTC is not a whole hour (India, for example), up to 30 or 45 minutes of a session can land on the neighbouring day. The hours' CO2 is kept to the microgram, so their sum may differ from the session's by about 0.05 mg per model.
+
 ## Surviving the 30-day transcript purge
 
 Claude Code purges JSONL transcripts after about 30 days, so the SQLite DB is the only durable record. Three design choices follow:

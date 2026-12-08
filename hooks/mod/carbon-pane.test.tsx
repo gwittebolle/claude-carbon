@@ -46,6 +46,8 @@ type World = {
   // The history file's text, or what it holds when read; null: no file (an install
   // without the database)
   history?: string | null | (() => string);
+  // hours-history.tsv's text; absent unless given (no session dated by the hour)
+  hours?: string;
   // The daily release check's flag (plugin-update-check.json); absent unless given
   update?: string;
   // More variables than LANG and HOME
@@ -135,6 +137,10 @@ function world(on: any, options: World = {}) {
             ? options.history()
             : options.history;
       return text === null ? { deny: "not found" } : { value: text };
+    }
+    if (path.endsWith("/hours-history.tsv")) {
+      expect(path).toBe("/home/test/.claude/claude-carbon/hours-history.tsv");
+      return options.hours === undefined ? { deny: "not found" } : { value: options.hours };
     }
     if (path.endsWith("/plugin-update-check.json")) {
       expect(path).toBe(
@@ -420,7 +426,7 @@ describe("the /carbon-panel pane", () => {
     expect(text).not.toContain("Entrée");
     // The parts add up to the period's CO2; energy back through 287 gCO₂/kWh
     expect(text).toContain("Total : 101 M tokens · 1,5 kWh · 434 gCO₂");
-    expect(text).toContain("Sur 1 des 2 sessions de la période : les autres ont été enregistrées avec des facteurs plus anciens.");
+    expect(text).toContain("Sur 1 des 2 sessions qui ont émis dans la période : les autres ont été enregistrées avec des facteurs plus anciens.");
     expect(text).not.toContain("Hypothèses");
     expect(JSON.stringify(await desk.drawn())).toContain("https://github.com/gwittebolle/claude-carbon/blob/main/METHODOLOGY.md#the-panes-detail-by-kind-of-token");
     expect(JSON.stringify(await desk.drawn())).toContain("Répartition des tokens entre entrée");
@@ -463,6 +469,31 @@ describe("the /carbon-panel pane", () => {
     expect(text).toContain("70 % carbonara · 700 gCO₂");
     expect(text).toContain("30 % studio · 300 gCO₂");
     expect(text.indexOf("% carbonara") < text.indexOf("% studio")).toBe(true);
+    await desk.unmount();
+  });
+
+  test("a session dated by the hour counts its CO2 where it was emitted", async ($: any, on: any) => {
+    // Begun 40 days ago, outside the 30 days; 300 of its 1,000 g emitted two days ago
+    const start = Math.floor((NOW - 40 * DAY) / 1000);
+    const late = Math.floor((NOW - 2 * DAY) / 1000);
+    const history = `old\t${start}\t1000\t2\tcarbonara\n`;
+    const hours = `old\t${start}\t700\t\t\nold\t${late - (late % 3600)}\t300\t\t\n`;
+    world(on, { history, hours });
+    await startSession($);
+    await openPane($);
+    const desk = await $.ui.mount({ ...PANE, surface: "desktop" });
+    const text = await drawn(desk);
+    expect(text).toContain("Sur la période\n300 gCO₂");
+    await desk.unmount();
+  });
+
+  test("without the hours file each session stays at its start", async ($: any, on: any) => {
+    const start = Math.floor((NOW - 40 * DAY) / 1000);
+    world(on, { history: `old\t${start}\t1000\t2\tcarbonara\n` });
+    await startSession($);
+    await openPane($);
+    const desk = await $.ui.mount({ ...PANE, surface: "desktop" });
+    expect(await drawn(desk)).not.toContain("Sur la période\n300 gCO₂");
     await desk.unmount();
   });
 
