@@ -68,6 +68,8 @@ REBUILT=0
 # The CO2 of the rebuilt legacy rows, as stored and as rebuilt: the gap is said once
 REBUILT_FROM=0
 REBUILT_TO=0
+# The rows recorded before the hours were kept, dated by the hour by the hours pass
+DATED=0
 # The rows rebuilt without the messages they replay from an older session, and their CO2
 DEDUPED=0
 DEDUPED_FROM=0
@@ -327,7 +329,8 @@ COMMIT;" >/dev/null 2>&1 || ERRORS=$((ERRORS + 1))
 R	"*)
             SPLIT_DONE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "(SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND ${SAME}) = 1")
-UPDATE sessions SET cache_creation_1h_tokens = ${CC_U_CW1H}, output_context_sum = ${CC_U_OCTX}, co2_grams = ${CC_U_CO2}, cost_usd = ${CC_U_COST}, agents_collected = ${CC_AGENTS_COLLECTED} WHERE session_id='${SESSION_ID}' AND ${SAME};
+$(cc_session_hours_sql "$SESSION_ID" "$USAGE" "(SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND ${SAME}) = 1")
+UPDATE sessions SET cache_creation_1h_tokens = ${CC_U_CW1H}, output_context_sum = ${CC_U_OCTX}, co2_grams = ${CC_U_CO2}, cost_usd = ${CC_U_COST}, agents_collected = ${CC_AGENTS_COLLECTED}, timed = ${CC_U_TIMED} WHERE session_id='${SESSION_ID}' AND ${SAME};
 SELECT changes();
 COMMIT;" 2>/dev/null || echo "")"
             if [ "$SPLIT_DONE" = "1" ]; then
@@ -372,6 +375,37 @@ COMMIT;" 2>/dev/null || echo "")"
         *) sqlite3 -cmd ".timeout 5000" "$DB_PATH" "UPDATE sessions SET output_context_sum = ${CC_U_OCTX} WHERE session_id='${SESSION_ID}';" 2>/dev/null || true
            FILLED=$((FILLED + 1)) ;;
       esac
+    fi
+    # Hours pass: a row recorded before the hours were kept, spanning more than one local
+    # day, gets its hour rows while its transcripts are on disk, if they still give its
+    # stored tokens. Its CO2 and cost are spread as they are stored (an older version may
+    # have priced them), the hours only giving the shape. One that cannot be dated is marked
+    # (timed 2), so it is not parsed again at every rescan. A row within one local day needs
+    # none: read at its start, it lands on the right day.
+    HOURS_MISSING="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COUNT(*) FROM sessions s WHERE s.session_id='${SESSION_ID}' AND COALESCE(s.timed, 0) = 0 AND COALESCE(s.methodology_version, 1) >= 2 AND COALESCE(s.excluded, 0) = 0 AND COALESCE(s.co2_grams, 0) > 0 AND date(RTRIM(COALESCE(s.ended_at, ''), char(13)), 'localtime') IS NOT NULL AND date(s.started_at, 'localtime') <> date(RTRIM(s.ended_at, char(13)), 'localtime') AND EXISTS (SELECT 1 FROM session_models m WHERE m.session_id = s.session_id);" 2>/dev/null || echo 0)"
+    if [ "$HOURS_MISSING" = "1" ]; then
+      H_STORED="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COALESCE(input_tokens, 0) || '|' || COALESCE(cache_creation_tokens, 0) || '|' || COALESCE(cache_read_tokens, 0) || '|' || COALESCE(output_tokens, 0) || '|' || COALESCE(co2_grams, 0) || '|' || COALESCE(cost_usd, 0) FROM sessions WHERE session_id='${SESSION_ID}';" 2>/dev/null || echo "")"
+      H_DONE=""
+      H_NEVER=0
+      if [ -n "$H_STORED" ] && parse_once && [ "$CC_U_TIMED" = "1" ] \
+        && [ "${H_STORED%|*|*}" = "${CC_U_IN}|${CC_U_CW}|${CC_U_CR}|${CC_U_OUT}" ]; then
+        H_REST="${H_STORED#*|*|*|*|}"
+        H_SAME="session_id='${SESSION_ID}' AND COALESCE(timed, 0) = 0 AND COALESCE(input_tokens, 0) = ${CC_U_IN} AND COALESCE(cache_creation_tokens, 0) = ${CC_U_CW} AND COALESCE(cache_read_tokens, 0) = ${CC_U_CR} AND COALESCE(output_tokens, 0) = ${CC_U_OUT} AND RTRIM(COALESCE(ended_at, ''), char(13)) = '${ROW_END}' AND ${CC_NOT_FROZEN}"
+        H_DONE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
+$(cc_session_hours_sql "$SESSION_ID" "$USAGE" "(SELECT COUNT(*) FROM sessions WHERE ${H_SAME}) = 1" "${H_REST%|*}" "${H_REST#*|}")
+UPDATE sessions SET timed = 1 WHERE ${H_SAME};
+SELECT changes();
+COMMIT;" 2>/dev/null || echo "")"
+        if [ "$H_DONE" = "1" ]; then DATED=$((DATED + 1)); else ERRORS=$((ERRORS + 1)); fi
+      elif [ -n "$H_STORED" ] && [ -n "$USAGE" ]; then
+        # The transcripts answered, and cannot give this row its hours (fewer tokens than it
+        # stored, or no timestamp to date): not looked at again. A failed read or a lock is
+        # retried by the next rescan.
+        H_NEVER=1
+      fi
+      if [ "$H_NEVER" = "1" ]; then
+        sqlite3 -cmd ".timeout 5000" "$DB_PATH" "UPDATE sessions SET timed = 2 WHERE ${UNCHANGED} AND session_id='${SESSION_ID}' AND COALESCE(timed, 0) = 0;" >/dev/null 2>&1 || true
+      fi
     fi
     SKIPPED=$((SKIPPED + 1))
     continue
@@ -451,8 +485,9 @@ COMMIT;" 2>/dev/null || echo "")"
       KEEP="(SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND ${UNCHANGED}) = 1"
       WROTE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$KEEP")
+$(cc_session_hours_sql "$SESSION_ID" "$USAGE" "$KEEP")
 $([ "$DEDUP" = "1" ] && cc_starts_sql "$SESSION_ID" "$CC_U_STARTS" "$KEEP")
-INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected, replay_n) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SESSION_ID}'), '${FIRST_TS}'), '${LAST_TS}', COALESCE((SELECT source FROM sessions WHERE session_id='${SESSION_ID}'), 'backfill'), ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED}, ${REPLAY_KEEP} WHERE ${KEEP};
+INSERT OR REPLACE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected, replay_n, timed) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, COALESCE((SELECT started_at FROM sessions WHERE session_id='${SESSION_ID}'), '${FIRST_TS}'), '${LAST_TS}', COALESCE((SELECT source FROM sessions WHERE session_id='${SESSION_ID}'), 'backfill'), ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED}, ${REPLAY_KEEP}, ${CC_U_TIMED} WHERE ${KEEP};
 SELECT changes();
 COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
     else
@@ -500,8 +535,9 @@ COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
   fi
   cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$NEW_COND")
+$(cc_session_hours_sql "$SESSION_ID" "$USAGE" "$NEW_COND")
 $([ "$DEDUP" = "1" ] && cc_starts_sql "$SESSION_ID" "$CC_U_STARTS" "$NEW_COND")
-INSERT OR IGNORE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected, replay_n) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, '${FIRST_TS}', '${LAST_TS}', 'backfill', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED}, ${NEW_REPLAY} WHERE ${NEW_COND};
+INSERT OR IGNORE INTO sessions (session_id, project, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, output_context_sum, cost_usd, co2_grams, started_at, ended_at, source, methodology_version, excluded, git_branch, agents_collected, replay_n, timed) SELECT '${SESSION_ID}', '${PROJECT}', '${MODEL_RAW}', ${CC_U_IN}, ${CC_U_OUT}, ${CC_U_CR}, ${CC_U_CW}, ${CC_U_CW1H}, ${CC_U_OCTX}, ${CC_U_COST}, ${CC_U_CO2}, '${FIRST_TS}', '${LAST_TS}', 'backfill', ${METHODOLOGY_VERSION}, ${EXCLUDED}, '${GIT_BRANCH}', ${CC_AGENTS_COLLECTED}, ${NEW_REPLAY}, ${CC_U_TIMED} WHERE ${NEW_COND};
 COMMIT;" >/dev/null 2>&1 || { ERRORS=$((ERRORS + 1)); continue; }
 
   ADDED=$((ADDED + 1))
@@ -570,7 +606,8 @@ EOF
         KEEP="(SELECT COUNT(*) FROM sessions WHERE ${SAME}) = 1"
         WROTE="$(cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
 $(cc_session_models_sql "$SESSION_ID" "$USAGE" "$KEEP")
-UPDATE sessions SET model = '${CC_U_MODEL//$CC_SQ/$CC_SQ$CC_SQ}', excluded = ${P_EXCLUDED}, input_tokens = ${CC_U_IN}, output_tokens = ${CC_U_OUT}, cache_read_tokens = ${CC_U_CR}, cache_creation_tokens = ${CC_U_CW}, cache_creation_1h_tokens = ${CC_U_CW1H}, output_context_sum = ${CC_U_OCTX}, cost_usd = ${CC_U_COST}, co2_grams = ${CC_U_CO2}, replay_n = ${N} WHERE ${SAME};
+$(cc_session_hours_sql "$SESSION_ID" "$USAGE" "$KEEP")
+UPDATE sessions SET timed = ${CC_U_TIMED}, model = '${CC_U_MODEL//$CC_SQ/$CC_SQ$CC_SQ}', excluded = ${P_EXCLUDED}, input_tokens = ${CC_U_IN}, output_tokens = ${CC_U_OUT}, cache_read_tokens = ${CC_U_CR}, cache_creation_tokens = ${CC_U_CW}, cache_creation_1h_tokens = ${CC_U_CW1H}, output_context_sum = ${CC_U_OCTX}, cost_usd = ${CC_U_COST}, co2_grams = ${CC_U_CO2}, replay_n = ${N} WHERE ${SAME};
 SELECT changes();
 COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
         if [ "$WROTE" = "1" ]; then
@@ -587,6 +624,19 @@ COMMIT;" 2>/dev/null)" || { ERRORS=$((ERRORS + 1)); continue; }
 $ORDERED
 EOF
 fi
+
+# Heal: a row dated by the hour whose hours no longer add up to it. Same tokens, another CO2
+# or cost (an older recompute re-priced the row, not its hours): the hours are scaled to the
+# row, which keeps them dated after the transcripts are gone. Other tokens (an older version
+# rewrote the row, then a downgrade or a manual edit put the flag back): read at its start
+# again, and dated again by the next rescan if it spans days. The factors are read before
+# any hour changes: a subquery over the rows being updated would see them half done.
+cc_sql_script "$DB_PATH" "BEGIN IMMEDIATE;
+CREATE TEMP TABLE heal AS SELECT s.session_id AS sid, CASE WHEN x.g > 0 THEN COALESCE(s.co2_grams, 0) / x.g ELSE 1 END AS fg, CASE WHEN x.c > 0 THEN COALESCE(s.cost_usd, 0) / x.c ELSE 1 END AS fc, (x.i = COALESCE(s.input_tokens, 0) AND x.cr = COALESCE(s.cache_read_tokens, 0) AND x.o = COALESCE(s.output_tokens, 0)) AS same FROM sessions s JOIN (SELECT session_id, SUM(input_tokens) i, SUM(cache_read_tokens) cr, SUM(output_tokens) o, SUM(co2_grams) g, SUM(cost_usd) c FROM session_hours GROUP BY session_id) x ON x.session_id = s.session_id WHERE COALESCE(s.timed, 0) = 1 AND COALESCE(s.frozen, 0) = 0 AND NOT (x.i = COALESCE(s.input_tokens, 0) AND x.cr = COALESCE(s.cache_read_tokens, 0) AND x.o = COALESCE(s.output_tokens, 0) AND ABS(x.g - COALESCE(s.co2_grams, 0)) <= 0.001 + 0.000001 * COALESCE(s.co2_grams, 0) AND ABS(x.c - COALESCE(s.cost_usd, 0)) <= 0.00001 + 0.000001 * COALESCE(s.cost_usd, 0));
+UPDATE session_hours SET co2_grams = co2_grams * (SELECT fg FROM heal WHERE sid = session_hours.session_id), cost_usd = cost_usd * (SELECT fc FROM heal WHERE sid = session_hours.session_id) WHERE session_id IN (SELECT sid FROM heal WHERE same);
+UPDATE sessions SET timed = 0 WHERE session_id IN (SELECT sid FROM heal WHERE NOT same) AND ${CC_NOT_FROZEN};
+DROP TABLE heal;
+COMMIT;" >/dev/null 2>&1 || true
 
 # The usage cache: a session's file unused for 45 days (its transcripts are gone by then),
 # and the temporary files an interrupted write left
@@ -610,6 +660,9 @@ if [ "$REBUILT" -gt 0 ]; then
 fi
 if [ "$DEDUPED" -gt 0 ]; then
   echo "  Rebuilt ${DEDUPED} session(s) that replay an older session's messages (a fork, or a resume into a new session), from their transcripts: $(co2_text "$DEDUPED_FROM") → $(co2_text "$DEDUPED_TO"). Each message is now counted once."
+fi
+if [ "$DATED" -gt 0 ]; then
+  echo "  Dated ${DATED} session(s) spanning several days by the hour their messages ran."
 fi
 if [ "$WORKFLOWS" -gt 0 ]; then
   echo "  Counted the workflow agents of ${WORKFLOWS} session(s) recorded without them."

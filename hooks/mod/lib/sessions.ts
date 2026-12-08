@@ -45,6 +45,8 @@ export type View = { range: Range; from?: string; to?: string };
 export const RANGES: readonly Range[] = ["7d", "30d", "1y", "all", "custom"];
 export const DEFAULT_VIEW: View = { range: "30d" };
 export const HISTORY_FILE = "sessions-history.tsv";
+// Beside it: the sessions dated by the hour, one line per session and UTC hour
+export const HOURS_FILE = "hours-history.tsv";
 // Below this many past sessions there is no median of one's own: the molecule is coloured
 // against a starting reference instead, 0.5 kgCO₂ a session.
 export const MIN_SESSIONS = 10;
@@ -310,6 +312,135 @@ function numberOrNull(field: string | undefined): number | null {
     : Number(field);
 }
 
+// A session's share of one UTC hour, from hours-history.tsv
+export type HourRow = {
+  // Start of the hour, ms since the epoch
+  at: number;
+  grams: number;
+  usd: number | null;
+  tokens: TokenSplit | null;
+};
+
+// hours-history.tsv beside the history file
+export function hoursPathOf(historyFile: string): string {
+  return historyFile.endsWith(HISTORY_FILE)
+    ? historyFile.slice(0, -HISTORY_FILE.length) + HOURS_FILE
+    : historyFile;
+}
+
+// One line per session and hour: id, hour start in epoch seconds, grams, cost, then the
+// tokens by kind. A line that does not read as that is skipped, never guessed.
+export function parseHours(text: string): Map<string, HourRow[]> {
+  const out = new Map<string, HourRow[]>();
+  for (const line of text.split(/\r?\n/)) {
+    const [id, start, grams, cost, ...counts] = line.split("\t");
+    if (id === undefined || id === "" || start === undefined || grams === undefined) continue;
+    const seconds = Number(start);
+    const g = Number(grams);
+    if (!Number.isFinite(seconds) || !Number.isFinite(g) || g < 0) continue;
+    const list = out.get(id) ?? [];
+    list.push({ at: seconds * 1000, grams: g, usd: numberOrNull(cost), tokens: tokenSplitOf(counts) });
+    out.set(id, list);
+  }
+  return out;
+}
+
+// The sessions as slices: a session dated by the hour is spread over its hours, which give
+// only the shape, scaled to its own line (grams by grams, cost by cost, each kind of token
+// by itself), so the slices always add up to the session as the reports count it, even when
+// the two files were written a turn apart. A session without hours is one slice at its
+// start. Sorted by time; each slice keeps its session's id, project and model.
+export function slicesOf(
+  rows: readonly SessionRow[],
+  hours: ReadonlyMap<string, readonly HourRow[]> | null | undefined,
+): SessionRow[] {
+  const out: SessionRow[] = [];
+  for (const r of rows) {
+    const hs = hours?.get(r.id);
+    const g = hs?.reduce((s, h) => s + h.grams, 0) ?? 0;
+    if (hs === undefined || hs.length === 0 || !(g > 0)) {
+      out.push(r);
+      continue;
+    }
+    const u = hs.reduce((s, h) => s + (h.usd ?? 0), 0);
+    const tk = KIND_KEYS.map((k) => hs.reduce((s, h) => s + (h.tokens?.[k] ?? 0), 0));
+    const whole = hs.every((h) => h.tokens !== null);
+    for (const h of hs) {
+      const share = h.grams / g;
+      out.push({
+        ...r,
+        at: h.at,
+        grams: r.grams * share,
+        usd: r.usd === null ? null : r.usd * (u > 0 ? (h.usd ?? 0) / u : share),
+        tokens:
+          r.tokens === null || !whole
+            ? r.tokens === null
+              ? null
+              : scaleTokens(r.tokens, share)
+            : {
+                input: r.tokens.input * ratio(h.tokens!.input, tk[0] ?? 0, share),
+                cacheWrite: r.tokens.cacheWrite * ratio(h.tokens!.cacheWrite, tk[1] ?? 0, share),
+                cacheRead: r.tokens.cacheRead * ratio(h.tokens!.cacheRead, tk[2] ?? 0, share),
+                output: r.tokens.output * ratio(h.tokens!.output, tk[3] ?? 0, share),
+              },
+      });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+const KIND_KEYS = ["input", "cacheWrite", "cacheRead", "output"] as const;
+
+function ratio(part: number, whole: number, fallback: number): number {
+  return whole > 0 ? part / whole : fallback;
+}
+
+function scaleTokens(t: TokenSplit, share: number): TokenSplit {
+  return {
+    input: t.input * share,
+    cacheWrite: t.cacheWrite * share,
+    cacheRead: t.cacheRead * share,
+    output: t.output * share,
+  };
+}
+
+// The running session's hours: those the file has (written at its last Stop hook), and what
+// it counted since, at now. The file's hours are scaled to the session's line in the file. A
+// live total below it (a counter that started over, after a /resume) adds nothing: the
+// file's hours stay as they are, and the caller keeps the file's total for the session.
+// undefined when the file has no hours for it: it stays one slice at its start.
+export function liveHours(
+  fileRow: SessionRow | undefined,
+  fileHours: readonly HourRow[] | undefined,
+  live: { grams: number; usd: number | null; tokens: TokenSplit | null },
+  now: number,
+): HourRow[] | undefined {
+  if (fileRow === undefined || fileHours === undefined || fileHours.length === 0) return undefined;
+  const shaped = slicesOf([fileRow], new Map([[fileRow.id, fileHours]]));
+  const base = fileRow.grams;
+  if (!(base > 0)) return undefined;
+  if (live.grams <= base)
+    return shaped.map((s) => ({ at: s.at, grams: s.grams, usd: s.usd, tokens: s.tokens }));
+  const rest: HourRow = {
+    at: now,
+    grams: live.grams - base,
+    usd: live.usd === null ? null : Math.max(live.usd - (fileRow.usd ?? 0), 0),
+    tokens:
+      live.tokens === null
+        ? null
+        : {
+            input: Math.max(live.tokens.input - (fileRow.tokens?.input ?? 0), 0),
+            cacheWrite: Math.max(live.tokens.cacheWrite - (fileRow.tokens?.cacheWrite ?? 0), 0),
+            cacheRead: Math.max(live.tokens.cacheRead - (fileRow.tokens?.cacheRead ?? 0), 0),
+            output: Math.max(live.tokens.output - (fileRow.tokens?.output ?? 0), 0),
+          },
+  };
+  return [
+    ...shaped.map((s) => ({ at: s.at, grams: s.grams, usd: s.usd, tokens: s.tokens })),
+    rest,
+  ];
+}
+
 // The past sessions: the one running now is in the file with a partial total, and the
 // pane shows it from its live total instead.
 export function pastSessions(
@@ -474,23 +605,30 @@ export function windowOf(
   };
 }
 
-function sumOf(rows: readonly SessionRow[]): PeriodTotal {
-  const grams = rows.reduce((s, r) => s + r.grams, 0);
-  const priced = rows.filter((r) => r.usd !== null);
+// CO2, cost and projects from the slices (each session's CO2 where it was emitted), the
+// session count from the sessions themselves (each counted once, where it began).
+function sumOf(slices: readonly SessionRow[], sessions: number): PeriodTotal {
+  const grams = slices.reduce((s, r) => s + r.grams, 0);
+  const priced = slices.filter((r) => r.usd !== null);
   const usd = priced.length > 0 ? priced.reduce((s, r) => s + (r.usd ?? 0), 0) : null;
   const byProject = new Map<string, number>();
-  for (const r of rows)
+  for (const r of slices)
     byProject.set(r.project, (byProject.get(r.project) ?? 0) + r.grams);
   const projects = [...byProject.entries()]
     .map(([project, g]) => ({ project, grams: g, share: grams > 0 ? g / grams : 0 }))
     .sort((a, b) => b.grams - a.grams);
-  return { grams, sessions: rows.length, usd, projects };
+  return { grams, sessions, usd, projects };
 }
 
-
-// What the stripes cover, summed, as the reports sum it.
-export function periodTotal(rows: readonly SessionRow[], w: Window): PeriodTotal {
-  return sumOf(rows.filter((r) => r.at >= w.start && r.at <= w.end));
+// What the stripes cover, summed, as the reports sum it. With slices (slicesOf), the CO2
+// goes by when it was emitted; without, each session counts at its start.
+export function periodTotal(
+  rows: readonly SessionRow[],
+  w: Window,
+  slices: readonly SessionRow[] = rows,
+): PeriodTotal {
+  const inW = (r: SessionRow) => r.at >= w.start && r.at <= w.end;
+  return sumOf(slices.filter(inW), rows.filter(inW).length);
 }
 
 // The same length of time just before, for the comparison; null for the whole history.
@@ -498,23 +636,36 @@ export function previousTotal(
   rows: readonly SessionRow[],
   w: Window,
   view: View,
+  slices: readonly SessionRow[] = rows,
 ): PeriodTotal | null {
   if (view.range === "all") return null;
   const before = w.start - (w.end - w.start);
-  return sumOf(rows.filter((r) => r.at >= before && r.at < w.start));
+  const inB = (r: SessionRow) => r.at >= before && r.at < w.start;
+  return sumOf(slices.filter(inB), rows.filter(inB).length);
 }
 
 // One stripe per period of the window, empty ones included (0 g): a quiet day or week
-// shows as a gap, and the stripes always run from the window's start to its end.
-export function bars(rows: readonly SessionRow[], w: Window): Bar[] {
+// shows as a gap, and the stripes always run from the window's start to its end. Grams
+// from the slices, sessions where they began.
+export function bars(
+  rows: readonly SessionRow[],
+  w: Window,
+  slices: readonly SessionRow[] = rows,
+): Bar[] {
   const totals = new Map<number, Bar>();
+  const barAt = (at: number) => {
+    const start = startOf(w.step, at);
+    const bar = totals.get(start) ?? { start, grams: 0, sessions: 0 };
+    totals.set(start, bar);
+    return bar;
+  };
+  for (const r of slices) {
+    if (r.at < w.start || r.at > w.end) continue;
+    barAt(r.at).grams += r.grams;
+  }
   for (const r of rows) {
     if (r.at < w.start || r.at > w.end) continue;
-    const start = startOf(w.step, r.at);
-    const bar = totals.get(start) ?? { start, grams: 0, sessions: 0 };
-    bar.grams += r.grams;
-    bar.sessions += 1;
-    totals.set(start, bar);
+    barAt(r.at).sessions += 1;
   }
   const out: Bar[] = [];
   const last = startOf(w.step, w.end);

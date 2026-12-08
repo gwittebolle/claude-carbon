@@ -132,6 +132,10 @@ while IFS="	" read -r MODEL FAMILY FIN FOUT CRF PIN POUT CWM CWM1H CRM; do
 "
   SQL="${SQL}UPDATE agent_usage SET ${CHILD_SET} WHERE model = ${QMODEL} AND ${AGENT_ELIGIBLE};
 "
+  # The hour rows of a session dated by the hour: same columns, same price, so their sum
+  # stays the session's
+  SQL="${SQL}UPDATE session_hours SET ${CHILD_SET} WHERE model = ${QMODEL} AND session_id IN (SELECT session_id FROM sessions WHERE ${ELIGIBLE} AND COALESCE(timed, 0) = 1);
+"
   # Rows without children, only with --include-unsplit: the whole row at its dominant model.
   if [ "$INCLUDE_UNSPLIT" = "1" ]; then
     SQL="${SQL}UPDATE sessions SET $(set_clause "$FIN" "$FOUT" "$CRF" "$PIN" "$POUT" "$CWM" "$CWM1H" "$CRM") WHERE model = ${QMODEL} AND ${ELIGIBLE} AND NOT ${HAS_CHILDREN};
