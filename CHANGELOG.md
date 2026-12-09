@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-09
+
+### docs: the ccstatusline section gives the plugin's path
+
+"Using with ccstatusline" now gives `~/.claude/claude-carbon/statusline.sh --segment` first,
+the script the plugin writes at each session start, also when another tool owns the status
+line. It named only the installer's clone and the Homebrew path, which someone who installed
+the plugin does not have. A test passes `--segment` through that script. No factor, price or
+computed figure changes.
+
 ## 2026-12-08
 
 ### feat: reports, card and monthly hint date the CO2 by the hour too

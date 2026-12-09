@@ -234,6 +234,12 @@ printf '{"statusLine": {"type": "command", "command": "npx -y ccstatusline@lates
 plugin_start "$CFG" "$P1" >/dev/null 2>&1
 check "another status line: left alone" "$(sl_command "$CFG")" "npx -y ccstatusline@latest"
 check "another status line: decision recorded" "$(cat "${CFG}/claude-carbon/statusline-set")" "skipped"
+# The README gives this script to ccstatusline as its Custom Command (--segment)
+check "another status line: our script is still written" "$([ -x "${CFG}/claude-carbon/statusline.sh" ] && echo yes)" "yes"
+check "another status line: it points to the plugin" "$(tr -d '\r' <"${CFG}/claude-carbon/plugin-root")" "$(cc_native_path "$P1")"
+check "another status line: the script prints the segment alone" \
+  "$(printf '%s' "$SL_IN" | CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_NO_UPDATE_NOTIFIER=1 \
+    "${CFG}/claude-carbon/statusline.sh" --segment 2>/dev/null | tr -d '\r')" '$0.50 · 0gCO₂'
 jq 'del(.statusLine)' "${CFG}/settings.json" >"${CFG}/s.tmp" && mv "${CFG}/s.tmp" "${CFG}/settings.json"
 plugin_start "$CFG" "$P1" >/dev/null 2>&1
 check "another status line removed later: ours is not added" "$(sl_command "$CFG")" ""

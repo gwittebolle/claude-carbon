@@ -455,10 +455,10 @@ The mod's own tests run with `bash tests/run-mod-kit.sh`, under `claude plugin t
 Claude Code accepts a single `statusLine` command, so claude-carbon's full status line and [ccstatusline](https://github.com/sirmalloc/ccstatusline) cannot run side by side. If ccstatusline drives your status line, embed the CO2 segment instead: in the ccstatusline TUI, add a `Custom Command` widget pointing to
 
 ```
-~/code/claude-carbon/scripts/statusline.sh --segment
+~/.claude/claude-carbon/statusline.sh --segment
 ```
 
-(adjust the path if you installed with `CLAUDE_CARBON_DIR`; with Homebrew it is `$(brew --prefix)/opt/claude-carbon/libexec/scripts/statusline.sh --segment`, which stays the same across upgrades). The widget receives the same status JSON on stdin and prints just the cost + CO2 pair, e.g. `$0.68 · 35gCO₂`. Segment mode never touches the network. Recording to the local database is unaffected either way: persistence runs from hooks, not from the status line.
+That is the path for the plugin on macOS and Linux; with `CLAUDE_CONFIG_DIR` set, it is `$CLAUDE_CONFIG_DIR/claude-carbon/statusline.sh`. The plugin writes this small script at each session start, also when another tool owns the status line, and it runs the version installed, so the path stays the same across updates. With Homebrew the command is `$(brew --prefix)/opt/claude-carbon/libexec/scripts/statusline.sh --segment`, which stays the same across upgrades. With the installer it is `~/code/claude-carbon/scripts/statusline.sh --segment` (adjust the path if you installed with `CLAUDE_CARBON_DIR`). The widget receives the same status JSON on stdin and prints just the cost + CO2 pair, e.g. `$0.68 · 35gCO₂`. Segment mode never touches the network. Recording to the local database is unaffected either way: persistence runs from hooks, not from the status line.
 
 With the segment in ccstatusline, the [mod](#the-mod-carbon-panel-and-the-co2-of-each-answer)'s session entry under the prompt shows the total a second time. Turn it off with the `showSessionTotal` option in `/config`; the desktop app, which has no status line, keeps it.
 
