@@ -868,7 +868,7 @@ check("no path", historyPath({}), null);
   check("detail: parts add up to the stored CO2", Math.round(d.grams * 1000), 1000000);
   check("detail: shares add up to one", Math.round(d.parts.reduce((s, p) => s + p.gramShare, 0) * 1e6), 1000000);
   check("detail: energy through 0.287 g/Wh", Math.round(d.wh), 3484);
-  check("detail: weights per family (Opus and Sonnet 21.18, Haiku 20.7)", ["claude-opus-5-5", "", "claude-haiku-5-5"].map((m) => weightsOf(m, DETAIL_FACTORS).output.toFixed(2)).join(" "), "21.18 21.18 20.70");
+  check("detail: weights per family (Opus and Sonnet 21.18, Haiku 21)", ["claude-opus-5-5", "", "claude-haiku-5-5"].map((m) => weightsOf(m, DETAIL_FACTORS).output.toFixed(2)).join(" "), "21.18 21.18 21.00");
   check("detail: none without tokens", periodDetail(rows.slice(1, 2), w, DETAIL_FACTORS), null);
   check("tokens: units", [820, 12345, 371e6, 999.6e6, 25.3e9].map((n) => formatTokens(n, "en")).join(" "), "820 12k 371M 1.0B 25.3B");
   check("tokens: French billions", pt(formatTokens(25.3e9, "fr")), "25,3 Md");

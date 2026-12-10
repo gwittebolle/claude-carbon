@@ -53,7 +53,7 @@ The two WUE values are listed for anyone who wants to derive water use from the 
 | Fable        | 156   | 3304   | Extrapolated (2x Opus)         |
 | Opus         | 78    | 1652   | Extrapolated (2x Sonnet)       |
 | Sonnet       | 39    | 826    | 3-point fit (Jegham et al. v6) |
-| Haiku        | 10    | 207    | Extrapolated (0.25x Sonnet)    |
+| Haiku        | 2     | 42     | EcoLogits 0.12.0, upper value  |
 
 ## Why input and output factors differ
 
@@ -63,15 +63,15 @@ The ratio used here is not assumed, it is recovered from the three Jegham Sonnet
 
 ## Why Fable, Opus and Haiku are extrapolated
 
-The Jegham paper covers Sonnet-class models directly. The other families are estimated by scaling:
+The Jegham paper covers Sonnet-class models directly. Opus and Fable are estimated by scaling, Haiku from EcoLogits:
 
 - Opus = 2x Sonnet. The current EcoLogits parameter assumptions for Opus 4.5+ (670B vs Sonnet 4.x 440B, active ~133B vs ~88B) and the Anthropic list-price ratio ($5/$25 vs $3/$15) both imply roughly 1.7-2x, not the 3x used in earlier releases. EcoLogits 0.12.0 reads Opus 5.5 at 3.1x Sonnet 5.5 per output token, but its Sonnet 5.5 is about half the Sonnet figure used here, so Opus here stays above the middle of its range; the list-price ratio is still 2x ($4/$20 vs $2/$10). Honest band: 2x-5x Sonnet (Opus is unmeasured; EcoLogits' absolute Opus number is unstable across model generations).
-- Haiku = 0.25x Sonnet (10 / 207, Sonnet's 39 / 826 divided by four and rounded up). Anthropic publishes no size, compute or energy figure for any Haiku, and Haiku 5.5 (launched 2026-10-07) has no independent energy estimate yet, so the factor sits between two public bounds:
-  - **Floor, about 0.07x.** EcoLogits 0.11.2 (models data of 2026-09-29), run per 1,000 output tokens: Claude Haiku 4.5 0.06-0.16 Wh against Claude Sonnet 5.5 1.16-1.82 Wh, a ratio of 0.076 at the middle of both ranges (0.059 against Sonnet 4.5). Its parameter counts are assumptions flagged "architecture not released" (Haiku 4.5 dense 10-35B, Sonnet 5.5 mixture-of-experts with 29-88B active), and most of the gap comes from that dense-versus-MoE guess.
-  - **Ceiling, about 0.57x.** Measured output speed on Anthropic's API, Artificial Analysis (read 2026-10-14): Haiku 5.5 237.3 tokens/s, Sonnet 5.5 134.9 tokens/s. On the same hardware and batch, energy per token would scale with the inverse of speed; a smaller model usually runs on fewer chips, so this bounds the ratio from above rather than estimating it.
-  - **0.25x** is the geometric middle of the two bounds (0.21), rounded up: Haiku 5.5 scores close to Sonnet 5.5 (Artificial Analysis Intelligence Index 43 against 56) and its speed ratio is higher than Haiku 4.5's (0.47 against Sonnet 4.5), so it may be a larger model than the one EcoLogits describes, and an underestimate is the error to avoid. 0.5x, the factor until 1.12.0, stays as the upper reading.
-  - Not used: the list-price ratio, $0.10 / $0.50 against $2 / $10 (0.05x), which follows a 90% price cut from Haiku 4.5 rather than a change of hardware; and Jegham's Claude 3.5 Haiku estimate, which reads above Sonnet because the paper places undisclosed models in its large 8-GPU class and scales energy with latency.
-  - EcoLogits 0.12.0 (models data of 2026-11-19) added Haiku 5.5 with the Haiku 4.5 assumptions unchanged (dense 10-35B, "architecture not released"). Run the same way it reads 0.06-0.15 Wh per 1,000 output tokens against Sonnet 5.5 at 1.12-1.78 Wh, 0.071x at the middle of both ranges, so the floor does not move. It is a copy of the Haiku 4.5 entry with a new speed, not a new estimate of the model. This is still the widest band in the tool.
+- Haiku = 2 / 42, about 0.05x Sonnet. Anthropic publishes no size, compute or energy figure for any Haiku. The output factor takes the upper value EcoLogits 0.12.0 (models data of 2026-11-19) gives for Claude Haiku 5.5: 129 Wh per million output tokens for the IT equipment, converted with the same parameters as the other families (PUE 1.14 x 0.287 kgCO2e/kWh = 0.32718): 129 x 0.32718 = 42.2, rounded to 42. The input factor keeps Sonnet's output:input ratio: 42 x 39 / 826 = 1.98, rounded to 2.
+  - **Why it moved from 10 / 207.** That factor, 0.25x Sonnet, from 1.12.0 to 1.24.0, was set when EcoLogits only described Haiku 4.5, sold $1 / $5 per million tokens. Haiku 5.5, the model Claude Code's `haiku` alias resolves to, is sold $0.10 / $0.50. At 207 a dollar of Haiku 5.5 output carried 414 gCO2e, five times the 83 g of a dollar of Sonnet output ($10 per million). At 42 it carries 84 g.
+  - **What EcoLogits assumes.** Its Haiku 5.5 entry keeps the Haiku 4.5 parameter counts (dense 10-35B, flagged "architecture not released") with a new speed. Per 1,000 output tokens, datacenter overhead included, it reads 0.06-0.15 Wh against 1.12-1.78 Wh for Sonnet 5.5, about 0.07x at the middle of both ranges. The factor here is 0.05x Sonnet because the Sonnet factor used here is about twice EcoLogits' Sonnet 5.5 (see Opus above).
+  - **Upper reading, about 0.57x.** Measured output speed on Anthropic's API, Artificial Analysis (read 2026-10-14): Haiku 5.5 237.3 tokens/s, Sonnet 5.5 134.9 tokens/s. On the same hardware and batch, energy per token would scale with the inverse of speed; a smaller model usually runs on fewer chips, so this bounds the ratio from above rather than estimating it.
+  - Not used: Jegham's Claude 3.5 Haiku estimate, which reads above Sonnet because the paper places undisclosed models in its large 8-GPU class and scales energy with latency.
+  - This is still the widest band in the tool.
 - Fable = 2x Opus (no published measurement for Fable 5 / Mythos 5; the list-price ratio, $10/$50 vs $5/$25 at Fable 5's launch and still $8/$40 vs $4/$20 for Fable 5.2 against Opus 5.5, is used as a compute proxy). EcoLogits 0.12.0 reads Fable 5.2 at 2.7x Opus 5.5, mostly from rounding its GPU count up to a power of two (64 against 32); in absolute terms that is about level with Fable here.
 
 These are order-of-magnitude estimates. Actual values depend on Anthropic's specific hardware configuration and batching strategies, which are not publicly available. Only Sonnet is covered by the Jegham estimates; the others carry the uncertainty bands noted above.

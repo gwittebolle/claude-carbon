@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-10
+
+### fix: Haiku's emission factors move to EcoLogits' Haiku 5.5 value, 2 / 42
+
+Haiku was 10 / 207 gCO2e per million tokens (0.25x Sonnet), set when EcoLogits only
+described Haiku 4.5, sold $1 / $5. Haiku 5.5, the model Claude Code's `haiku` alias
+resolves to, is sold $0.10 / $0.50: at 207 a dollar of its output carried 414 gCO2e, five
+times a dollar of Sonnet output (83 g at $10 per million). The output factor is now the
+upper value EcoLogits 0.12.0 gives for Claude Haiku 5.5, 129 Wh per million output tokens
+for the IT equipment, converted like the other families (PUE 1.14 x 0.287 kgCO2e/kWh):
+129 x 0.32718 = 42.2, rounded to 42. The input keeps Sonnet's ratio, 42 x 39 / 826 = 1.98,
+rounded to 2. METHODOLOGY.md gives the derivation. Sessions on Haiku, often its subagents,
+count about a fifth of the CO2 they did; the update re-prices stored history as usual,
+frozen rows excepted. The bash and mod fallbacks, the golden vectors and the tests move
+with it. Costs are unchanged.
+
 ## 2026-12-09
 
 ### docs: the ccstatusline section gives the plugin's path

@@ -201,7 +201,7 @@
       "cache_creation_1h_tokens": 10000,
       "cache_read_tokens": 100000,
       "output_tokens": 10000,
-      "expected_co2_grams": 2.35,
+      "expected_co2_grams": 0.476,
       "expected_cost_usd": 0.09
     },
     {
@@ -213,7 +213,7 @@
       "cache_creation_1h_tokens": 10000,
       "cache_read_tokens": 100000,
       "output_tokens": 10000,
-      "expected_co2_grams": 2.35,
+      "expected_co2_grams": 0.476,
       "expected_cost_usd": 0.09
     },
     {
@@ -225,9 +225,10 @@
       "cache_creation_1h_tokens": 10000,
       "cache_read_tokens": 100000,
       "output_tokens": 10000,
-      "expected_co2_grams": 2.35,
+      "expected_co2_grams": 0.476,
       "expected_cost_usd": 0.009
     }
   ],
-  "_refactor_2026_10_14_haiku": "Haiku family emission factors 20/413 -> 10/207 (0.5x -> 0.25x Sonnet, see METHODOLOGY.md). Only expected_co2_grams moves, on the Haiku vectors: haiku-4-5-override, haiku-4-5-dated-snapshot and haiku-5-5-family 4.69 -> 2.35. Every expected_cost_usd is unchanged."
+  "_refactor_2026_10_14_haiku": "Haiku family emission factors 20/413 -> 10/207 (0.5x -> 0.25x Sonnet, see METHODOLOGY.md). Only expected_co2_grams moves, on the Haiku vectors: haiku-4-5-override, haiku-4-5-dated-snapshot and haiku-5-5-family 4.69 -> 2.35. Every expected_cost_usd is unchanged.",
+  "_refactor_2026_12_10_haiku": "Haiku family emission factors 10/207 -> 2/42 (the upper EcoLogits 0.12.0 output energy for Claude Haiku 5.5, see METHODOLOGY.md). Only expected_co2_grams moves, on the Haiku vectors: haiku-4-5-override, haiku-4-5-dated-snapshot and haiku-5-5-family 2.35 -> 0.476. Every expected_cost_usd is unchanged."
 }

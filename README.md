@@ -466,18 +466,18 @@ With the segment in ccstatusline, the [mod](#the-mod-carbon-panel-and-the-co2-of
 
 Factors from [Jegham et al. 2025](https://arxiv.org/abs/2505.09598), an arXiv preprint that estimates the energy consumption of LLM inference on AWS infrastructure from public API performance data (latency, throughput) over inferred hardware configurations.
 
-| Model  | Read for the first time (input, cache write) | Re-read (cache read) | Written (output) | Basis                       |
-| ------ | -------------------------------------------- | -------------------- | ---------------- | --------------------------- |
-| Fable  | 156                                          | 12.5                 | 3304             | Extrapolated (2x Opus)      |
-| Opus   | 78                                           | 6.2                  | 1652             | Extrapolated (2x Sonnet)    |
-| Sonnet | 39                                           | 3.1                  | 826              | 3-point fit (Jegham v6)     |
-| Haiku  | 10                                           | 0.8                  | 207              | Extrapolated (0.25x Sonnet) |
+| Model  | Read for the first time (input, cache write) | Re-read (cache read) | Written (output) | Basis                         |
+| ------ | -------------------------------------------- | -------------------- | ---------------- | ----------------------------- |
+| Fable  | 156                                          | 12.5                 | 3304             | Extrapolated (2x Opus)        |
+| Opus   | 78                                           | 6.2                  | 1652             | Extrapolated (2x Sonnet)      |
+| Sonnet | 39                                           | 3.1                  | 826              | 3-point fit (Jegham v6)       |
+| Haiku  | 2                                            | 0.16                 | 42               | EcoLogits 0.12.0, upper value |
 
 In gCO2e per million tokens. In a Claude Code session, about 98% of the tokens are context Claude re-reads at each step. Each of them weighs little, but together they make about 60% of the CO2; the text Claude writes is under 1% of the tokens and about 30% of the CO2 (30 days of the author's sessions, October 2026).
 
 **Important: these are order-of-magnitude estimates, not precise measurements.**
 
-- Sonnet factors are a 3-point least-squares fit to the three Claude 3.7 Sonnet per-query energies estimated in Jegham et al. v6 (0.950 / 2.989 / 5.671 Wh), giving a ~21:1 output:input ratio; independent public estimates land within the same order of magnitude. Fable, Opus and Haiku are extrapolated (no public data from Anthropic on per-model energy consumption): Opus = 2x Sonnet (honest band 2x-5x), Haiku = 0.25x, Fable = 2x Opus. See [METHODOLOGY.md](METHODOLOGY.md).
+- Sonnet factors are a 3-point least-squares fit to the three Claude 3.7 Sonnet per-query energies estimated in Jegham et al. v6 (0.950 / 2.989 / 5.671 Wh), giving a ~21:1 output:input ratio; independent public estimates land within the same order of magnitude. Anthropic publishes no per-model energy data. Opus and Fable are extrapolated: Opus = 2x Sonnet (honest band 2x-5x), Fable = 2x Opus. Haiku takes the upper value EcoLogits 0.12.0 gives for Claude Haiku 5.5, about 0.05x Sonnet. See [METHODOLOGY.md](METHODOLOGY.md).
 - Sessions run on non-Anthropic models (e.g. local models behind `ANTHROPIC_BASE_URL`) are stored with their raw tokens but zero cost/CO2 and excluded from reports - a datacenter factor doesn't apply to them. Add patterns to `exclude_models` in `data/factors.json` to exclude more models by name.
 - Cache read tokens are counted at a reduced factor (default 0.08 of an input token, set in `data/factors.json`). A cached token skips most of the prefill compute; the factor is the residual. This is an engineering estimate derived from the literature, not Anthropic's 0.1x billing ratio. The decode-phase re-read of the cache grows with context length x generated tokens and is not modelled yet; every session stores that product (`output_context_sum`) so a calibrated term can be applied to history later. See [METHODOLOGY.md](METHODOLOGY.md).
 - Reviewed against the April-September 2026 literature (measurement papers, provider disclosures, the Watershed framework) with a sensitivity run on 30 days of real transcripts: no factor moved, the displayed figure is more likely low than high, next review March 2027. See [Where the estimate stands](METHODOLOGY.md#where-the-estimate-stands-september-2026).
