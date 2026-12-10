@@ -59,7 +59,10 @@ start() { # $1 = config dir, rest = extra env assignments
   printf '{}' | env -u CLAUDE_CARBON_DB -u CLAUDE_CARBON_NO_AUTOSETUP CLAUDE_CARBON_NO_UPDATE_NOTIFIER=1 \
     CLAUDE_CONFIG_DIR="$cfg" "$@" bash "$HOOK"
 }
-rows() { sqlite3 "$1" "SELECT COUNT(*) FROM sessions;" 2>/dev/null; }
+# The detached backfill keeps writing after its first row: a read with no busy timeout can
+# land on its lock and come back empty (seen on the Windows runner), so every read waits.
+q() { sqlite3 -cmd ".timeout 5000" "$@" 2>/dev/null; }
+rows() { q "$1" "SELECT COUNT(*) FROM sessions;"; }
 wait_rows() { # $1 = db: until the detached backfill has written the session
   local i=0
   while [ "$(rows "$1")" != "1" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
@@ -79,7 +82,7 @@ check "first start: no dependency marker" "$([ -f "${CFG}/claude-carbon/setup-ne
 # The Stop hook then records live
 PAYLOAD="$(jq -n --arg s "$SESSION" --arg t "${CFG}/projects/-tmp-bootproj/${SESSION}.jsonl" '{session_id: $s, transcript_path: $t, cwd: "/tmp/bootproj", hook_event_name: "Stop"}')"
 echo "$PAYLOAD" | env -u CLAUDE_CARBON_DB CLAUDE_CONFIG_DIR="$CFG" bash "${REPO_DIR}/scripts/persist-session.sh"
-check "Stop hook after the creation: session row present" "$(sqlite3 "${CFG}/claude-carbon/carbon.db" "SELECT output_tokens FROM sessions WHERE session_id='${SESSION}';")" "100"
+check "Stop hook after the creation: session row present" "$(q "${CFG}/claude-carbon/carbon.db" "SELECT output_tokens FROM sessions WHERE session_id='${SESSION}';")" "100"
 
 # ------------------------------------------------ 2. deleted on purpose: not brought back
 rm -f "${CFG}/claude-carbon/carbon.db"
