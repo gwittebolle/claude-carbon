@@ -656,6 +656,10 @@ The shareable report cards already carry this attribution in their footer, so re
 
 claude-carbon is free and open source under the [MIT license](LICENSE). Contributions welcome.
 
+This repository's own CI, estimated weekly by [Aspen](https://github.com/DigitalPebble/aspen) from job minutes and runner types (electricity only, US grid average):
+
+[![CI CO2eq](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/gwittebolle/claude-carbon/badges/badge.json)](https://github.com/DigitalPebble/aspen)
+
 <p align="center"><img src="docs/mascot-stripes.svg" width="696" alt="Eight pixel CO2 molecules, the claude-carbon mascot, walking from dark blue to dark red, the redder the faster: the blue ones smile, the red ones sweat"></p>
 
 The stripes of the banner and of `/carbon-panel` are inspired by Ed Hawkins' [warming stripes](https://showyourstripes.info), drawn here from your own sessions.

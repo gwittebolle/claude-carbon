@@ -1,0 +1,69 @@
+name: aspen
+
+# Estimates the footprint of this repository's own CI with Aspen
+# (DigitalPebble/aspen, Apache-2.0) and publishes the badge shown in the
+# README's "Open source" section. Weekly, never on push: measuring the CI
+# must not make it run more.
+#
+# Two jobs, so the third-party action never holds a write token:
+# - estimate runs Aspen with actions: read only (it reads the jobs of past
+#   runs, already public) and hands badge.json over as an artifact;
+# - publish has contents: write, runs no third-party code, checks the file
+#   and force-pushes it alone to the `badges` branch (one commit, no history).
+# Aspen is pinned to the full commit of its v1.5.0 release: the action then
+# checks the checksum and the build attestation of the binary built from
+# exactly that commit. Bump the SHA and the comment together.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  estimate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - uses: DigitalPebble/aspen@97802426c1d7d84f673d25ad63fc8af912b44c2a # v1.5.0
+        id: aspen
+        with:
+          days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aspen-badge
+          path: ${{ steps.aspen.outputs.badge-path }}
+          retention-days: 1
+
+  publish:
+    needs: estimate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: aspen-badge
+
+      - name: Check the badge and publish it to the badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A shields.io endpoint file and nothing else: schema 1, a short
+          # label and message. Anything else stops here.
+          jq -e '.schemaVersion == 1
+                 and (.label | type == "string" and length <= 40)
+                 and (.message | type == "string" and length <= 40)' badge.json > /dev/null
+          mkdir pub && cp badge.json pub/ && cd pub
+          git init -q
+          git checkout -q --orphan badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add badge.json
+          git commit -q -m "chore: CI footprint badge"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
