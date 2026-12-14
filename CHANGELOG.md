@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-14
+
+### ci: a weekly badge with the footprint of this repository's own CI
+
+A new `aspen` workflow runs [Aspen](https://github.com/DigitalPebble/aspen) (DigitalPebble,
+Apache-2.0) every Monday on the last 30 days of this repository's GitHub Actions jobs and
+publishes a shields.io badge, shown in the README's "Open source" section. Aspen estimates
+from job minutes and runner types (BoaviztAPI power at 50% load, PUE 1.16, US grid average):
+electricity only, no embodied hardware, a different scope from the plugin's own figures. The
+action is pinned to the full commit of its v1.5.0 release and runs with `actions: read` only;
+a second job with no third-party code checks `badge.json` and pushes it alone to the `badges`
+branch. Nothing ships to users and no version bump is needed.
+
 ## 2026-12-10
 
 ### fix: Haiku's emission factors move to EcoLogits' Haiku 5.5 value, 2 / 42
