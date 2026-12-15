@@ -14,6 +14,43 @@ end, so the total is never a partial one: the SessionStart hook now writes the h
 and adds a `done` line to its `auto-setup` sentinel when that read ends (the sentinel's
 first line is `2` from this version on). No factor, price or stored figure changes.
 
+### fix: the advisor's tokens are counted
+
+With `/advisor` on, a request can call a second model. The Messages API reports that model's
+tokens apart from the answering model's, in `usage.iterations[]` entries of type
+`advisor_message`, and the plugin read only the top-level `usage` fields: the advisor's
+tokens were in neither the CO2 nor the cost. On a request Claude Code priced at $0.7024
+(Sonnet 5.5 answering, Opus 5.5 advising on 85,897 uncached input tokens), the plugin stored
+$0.3473 and 3.6 gCO2e; it now stores $0.7024 and 11.3 gCO2e. Each deduplicated message counts
+its advisor entries under the advisor's model, in its own `session_models` row and at the
+message's hour; they do not weigh in the session's dominant model, and a message left out as
+a fork's copy leaves with them. Sessions that never called an advisor do not move.
+
+What changes for stored history: the daily rescan rebuilds a session already recorded whose
+transcripts hold an advisor call, while they are still on disk (about 30 days), and only
+stamps the others as read (`agents_collected` goes from 2 to 3, the value new rows carry).
+A session whose transcripts were purged keeps its figure, and a frozen row is never
+touched. A session opened before the update keeps the earlier hook until it is restarted;
+the rescan corrects its row afterwards. The mod's own figures (the CO2 at the end of an
+answer, and the session total it pins where no status line shows one) still leave the
+advisor out: Claude Code gives a mod the name of an advisor call, not its tokens.
+METHODOLOGY.md, "Token counting and deduplication", has the detail. The per-agent usage
+cache moves to version 4. No factor or price changes, and the golden vectors do not move.
+
+### docs(methodology): the cache read factor has a measurement at agent context lengths
+
+METHODOLOGY.md's "Cache read energy" section said the only hit-versus-miss measurement stopped
+at 4,096 prefix tokens. A December 2026 paper (Sreenivasa, arXiv:2612.20495) measures cached
+histories of 16k to 240k tokens on an open model, one request at a time: a hit costs 0.10 of a
+fresh read at 128k, 0.07 at 192k and 0.06 at 240k, with 0-3% at prefill and the rest while the
+reply is written. The section gives the table, says the default 0.08 sits inside that range at
+the lengths Claude Code runs at and below it under 64k, and no longer presents the term as a
+prefill residual alone. It also records how OpenAI's December 2026 report shares GPU energy
+between requests (a cached token weighs nothing), the lower bound the section already named.
+A dated "What changed since (December 2026)" block lists what was read. The comment beside
+`cache_read_factor` in `data/factors.json` and the README's sentence on cache reads say the
+same. No factor, price or computed figure changes.
+
 ## 2026-12-14
 
 ### ci: a weekly badge with the footprint of this repository's own CI

@@ -418,7 +418,7 @@ payload "$S" "$P_MAIN" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
 payload "$S2" "$P_SIDE" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
 payload "$S3" "$P_MAIN" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
 payload "$S4" "$P_1013" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
-check "setup: four sessions recorded, every agent read" "4" "$(q "SELECT COUNT(*) FROM sessions WHERE agents_collected = 2;")"
+check "setup: four sessions recorded, every agent read" "4" "$(q "SELECT COUNT(*) FROM sessions WHERE agents_collected = 3;")"
 
 STUBS="${TMPROOT}/stubs"
 mkdir -p "$STUBS"
