@@ -114,6 +114,11 @@ check "dry-run: cost total"          "yes" "$(echo "$OUT" | grep -q '\$3.00' && 
 check "dry-run: tokens total (180k)" "yes" "$(echo "$OUT" | grep -q '| 180k |' && echo yes || echo no)"
 check "dry-run: cache reads (1.5M)"  "yes" "$(echo "$OUT" | grep -q '| 1.5M |' && echo yes || echo no)"
 check "dry-run: 2 sessions"          "yes" "$(echo "$OUT" | grep -q '| 2 |' && echo yes || echo no)"
+check "dry-run: the reviewer's line first" "**124 g CO2e** · \$3.00* · 2 sessions" "$(echo "$OUT" | sed -n '4p')"
+check "dry-run: the car distance under it" "yes" "$(echo "$OUT" | sed -n '5p' | grep -q '^≈ .* driven by car' && echo yes || echo no)"
+check "dry-run: the tokens fold away, their row still the first that starts with | **" "<details>|| **124 g** | \$3.00 | 180k | 1.5M | 2 |" \
+  "$(echo "$OUT" | sed -n '7p')|$(echo "$OUT" | grep -m1 '^| \*\*')"
+check "dry-run: a link to the install" "yes" "$(echo "$OUT" | grep -qF '[measure yours](https://github.com/gwittebolle/claude-carbon#install)' && echo yes || echo no)"
 # s1 folded input is 100k with 40k of cache write inside: pure input 60k.
 check "dry-run: per-model detail"    "yes" "$(echo "$OUT" | grep -qF '`claude-fable-5` | 1 | 60k | 40k | 1.0M | 20k |' && echo yes || echo no)"
 # No backslash before the backticks: GNU grep reads \` as a buffer anchor
@@ -191,12 +196,36 @@ esac
 STUB
 chmod +x "${POST_STUBS}/gh"
 POSTED="${TMPROOT}/posted.json"
+POST_CFG="${TMPROOT}/post-cfg"
+mkdir -p "${POST_CFG}/claude-carbon"
 OUT="$(cd "$WORKDIR" && PATH="${POST_STUBS}:$PATH" GH_STUB_POSTED="$POSTED" TMPDIR='C:\Users\nobody\AppData\Local\Temp' \
-  CLAUDE_CARBON_DB="$DB2" CLAUDE_CARBON_LOCALE=world bash "$PR_SCRIPT" --pr 42 2>&1)"
+  CLAUDE_CONFIG_DIR="$POST_CFG" CLAUDE_CARBON_DB="$DB2" CLAUDE_CARBON_LOCALE=world bash "$PR_SCRIPT" --pr 42 2>&1)"
 RC=$?
 check "post: a Windows TMPDIR still posts" "0|yes" "$RC|$(echo "$OUT" | grep -q 'Posted the dev carbon report on PR #42' && echo yes || echo no)"
 check "post: the body sent is the report" "yes" \
   "$(jq -r '.body' "$POSTED" 2>/dev/null | grep -qF '<!-- claude-carbon-dev-report -->' && jq -r '.body' "$POSTED" | grep -qF 'sessions on `feat/x`' && echo yes || echo no)"
+
+# The third report posted by hand in a repository that does not ask for it: one line, once,
+# about asking for it on every pull request. Counted per repository, outside it.
+post_again() { (cd "$WORKDIR" && PATH="${POST_STUBS}:$PATH" GH_STUB_POSTED="$POSTED" CLAUDE_CONFIG_DIR="$POST_CFG" CLAUDE_CARBON_DB="$DB2" CLAUDE_CARBON_LOCALE=world bash "$PR_SCRIPT" --pr 42 "$@" 2>&1); }
+check "team line: not at the first report" "0" "$(echo "$OUT" | grep -c 'CLAUDE_CARBON_PR')"
+check "team line: not at the second" "0" "$(post_again | grep -c 'CLAUDE_CARBON_PR')"
+THIRD="$(post_again)"
+check "team line: at the third, after the report's own line" "Posted|1" \
+  "$(echo "$THIRD" | head -1 | cut -d' ' -f1)|$(echo "$THIRD" | grep -c 'can ask for it on every pull request: commit {"env": {"CLAUDE_CARBON_PR": "1"}}')"
+check "team line: said once" "0|0" "$(post_again | grep -c 'CLAUDE_CARBON_PR')|$(post_again | grep -c 'CLAUDE_CARBON_PR')"
+check "team line: the count stops at three, one line per repository" "1|3" \
+  "$(wc -l < "${POST_CFG}/claude-carbon/pr-manual.tsv" | tr -d ' ')|$(cut -f2 "${POST_CFG}/claude-carbon/pr-manual.tsv")"
+check "team line: a dry run counts nothing" "3" "$(post_again --dry-run >/dev/null; cut -f2 "${POST_CFG}/claude-carbon/pr-manual.tsv")"
+rm -f "${POST_CFG}/claude-carbon/pr-manual.tsv"
+mkdir -p "${WORKDIR}/.claude"
+printf '{"env": {"CLAUDE_CARBON_PR": "1"}}\n' > "${WORKDIR}/.claude/settings.json"
+post_again >/dev/null; post_again >/dev/null
+check "team line: never in a repository that already asks" "0|no file" "$(post_again | grep -c 'on every pull request')|$([ -f "${POST_CFG}/claude-carbon/pr-manual.tsv" ] && echo file || echo no file)"
+rm -rf "${WORKDIR}/.claude"
+NO_CFG="${TMPROOT}/post-nocfg"
+check "team line: no data folder, nothing written and the report still posts" "1|no" \
+  "$( (cd "$WORKDIR" && PATH="${POST_STUBS}:$PATH" GH_STUB_POSTED="$POSTED" CLAUDE_CONFIG_DIR="$NO_CFG" CLAUDE_CARBON_DB="$DB2" bash "$PR_SCRIPT" --pr 42 2>&1) | grep -c 'Posted the dev carbon report')|$([ -e "$NO_CFG" ] && echo yes || echo no)"
 
 # The automatic run (--auto, started by the Stop hook) refuses a PR whose branch lives in
 # a fork; asked by hand, the same PR is posted

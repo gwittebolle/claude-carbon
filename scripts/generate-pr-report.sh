@@ -490,17 +490,24 @@ fi
 # Same tone contract as the CI action's comment: figures only, no score, no
 # threshold, no judgement, no em-dash. "Estimated", the methodology link and
 # the "turn off" link are invariants.
+# For the person who reviews the pull request: the CO2, the cost, the sessions and the car
+# distance first, in one line each; the tokens fold away with the detail per model. The
+# folded table's first row keeps its five cells, in this order: --summary reads the first
+# line that starts with "| **" in a posted comment, and so does every earlier version.
+SESSIONS_WORD="sessions"
+[ "$N_SESSIONS" = "1" ] && SESSIONS_WORD="session"
 BODY="${MARKER}
 **Claude Code carbon report** · developing this PR
+
+**${CO2_DISPLAY} CO2e** · ${COST_DISPLAY}* · ${N_SESSIONS} ${SESSIONS_WORD}
+${EQUIV_LINE}
+
+<details>
+<summary>Tokens and detail per model</summary>
 
 | CO2e | Cost* | Tokens (in + cache write + out) | Cache reads | Sessions |
 |---|---|---|---|---|
 | **${CO2_DISPLAY}** | ${COST_DISPLAY} | ${TOKENS_DISPLAY} | ${CACHE_READ_DISPLAY} | ${N_SESSIONS} |
-
-${EQUIV_LINE}
-
-<details>
-<summary>Token detail per model</summary>
 
 | Model | Sessions | Uncached input | Cache write | Cache read | Output | CO2e | Cost |
 |---|---|---|---|---|---|---|---|
@@ -509,7 +516,7 @@ ${MODEL_ROWS}
 
 <sub>*API list price of the equivalent usage; a subscription bills its flat fee instead.</sub>
 ${AGENTS_LINE}
-<sub>Local Claude Code sessions on \`${BRANCH}\` · ${MOLECULE_IMG} Estimated by [claude-carbon](${REPO_URL}) · [methodology](${REPO_URL}/blob/main/METHODOLOGY.md) · [turn off](${REPO_URL}#pr-dev-footprint-carbon-pr) · team view · [tokenclimate.com](https://tokenclimate.com/en?ref=carbon-pr)</sub>"
+<sub>Local Claude Code sessions on \`${BRANCH}\` · ${MOLECULE_IMG} Estimated by [claude-carbon](${REPO_URL}) · [measure yours](${REPO_URL}#install) · [methodology](${REPO_URL}/blob/main/METHODOLOGY.md) · [turn off](${REPO_URL}#pr-dev-footprint-carbon-pr) · team view · [tokenclimate.com](https://tokenclimate.com/en?ref=carbon-pr)</sub>"
 
 if [ "$DRY_RUN" = "1" ]; then
   echo "$BODY"
@@ -566,4 +573,25 @@ if [ -n "$COMMENT_ID" ]; then
 else
   gh api -X POST "repos/{owner}/{repo}/issues/${PR_NUMBER}/comments" --input "$BODY_FILE" >/dev/null
   echo "Posted the dev carbon report on PR #${PR_NUMBER} (${CO2_DISPLAY} CO2e, ${N_SESSIONS} sessions on ${BRANCH})."
+fi
+
+# Someone who posts the report by hand for the third time in a repository that does not
+# ask for it is told, once per repository, that the repository can ask. The count lives in
+# the data folder (see cc_pr_data_dir), never in the repository.
+if [ "$AUTO" = "0" ] && ! cc_pr_asked_for "$TOPLEVEL"; then
+  TEAM_DIR="$(cc_pr_data_dir "$TOPLEVEL")"
+  TEAM_KEY="$(cc_repo_key "$TOPLEVEL")"
+  if [ -n "$TEAM_DIR" ] && [ -d "$TEAM_DIR" ] && [ -n "$TEAM_KEY" ]; then
+    TEAM_FILE="${TEAM_DIR}/pr-manual.tsv"
+    TEAM_N="$(LC_ALL=C awk -F '\t' -v k="$TEAM_KEY" '$1 == k && $2 ~ /^[0-9]+$/ { n = $2 } END { print n + 0 }' "$TEAM_FILE" 2>/dev/null || echo 0)"
+    case "$TEAM_N" in ''|*[!0-9]*) TEAM_N=0 ;; esac
+    if [ "$TEAM_N" -lt 3 ]; then
+      TEAM_N=$((TEAM_N + 1))
+      { { LC_ALL=C awk -F '\t' -v k="$TEAM_KEY" '$1 != k' "$TEAM_FILE" 2>/dev/null || true; printf '%s\t%s\n' "$TEAM_KEY" "$TEAM_N"; } > "${TEAM_FILE}.tmp.$$" \
+        && mv -f "${TEAM_FILE}.tmp.$$" "$TEAM_FILE"; } 2>/dev/null || rm -f "${TEAM_FILE}.tmp.$$" 2>/dev/null || true
+      if [ "$TEAM_N" = "3" ]; then
+        echo "Third report posted by hand here. This repository can ask for it on every pull request: commit {\"env\": {\"CLAUDE_CARBON_PR\": \"1\"}} in its .claude/settings.json, and each developer is asked once whether to post theirs (README, \"For every PR of a repository\")."
+      fi
+    fi
+  fi
 fi

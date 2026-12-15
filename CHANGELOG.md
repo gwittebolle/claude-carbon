@@ -2,6 +2,21 @@
 
 ## 2026-12-15
 
+### feat: the PR comment opens on what its reviewer reads
+
+A `/carbon-pr` comment opened on a table of five columns, tokens and cache reads among them,
+with the car distance under it. It now opens on two lines, "**124 g CO2e** · $3.00* · 2
+sessions" and the car distance; the table moves into the foldable block, above the detail
+per model, and the footer gains a link to the install. The table's first row keeps its five
+cells in the same order, so `--summary` reads the comments of every version, and an earlier
+version reads these.
+
+Someone who posts the report by hand for the third time in a repository that does not ask
+for it is told once, after the usual line, that the repository can ask for it on every pull
+request (`CLAUDE_CARBON_PR` in its `.claude/settings.json`). The count is kept per
+repository in `pr-manual.tsv`, in the data folder. The README names that team path in its
+list of features. No factor, price or stored figure changes.
+
 ### docs: the README opens on the install
 
 The install came after the introduction, the demo and the list of features. It now sits right
