@@ -575,11 +575,13 @@ JANDATE
       "$(printf '%s\n' "$OUT" | grep -E '^(Totals since|No PNG)' | cut -d' ' -f1 | paste -sd'|' -)"
     is "${what}: no PNG written"                  "0" "$(find "${FAKE_HOME}/out" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')"
     # The browser copy sits in the export folder (a snap browser cannot read /tmp,
-    # and the system cleans it), carries its logo and fits itself to the window.
+    # and the system cleans it), carries its picture inline and fits itself to the window.
     PAGE="$(find "${FAKE_HOME}/out" -name 'claude-carbon-summary-fr-*.html' 2>/dev/null | head -1)"
     is "${what}: page in the export folder"       "yes" "$([ -n "$PAGE" ] && echo yes || echo no)"
-    is "${what}: logo inline, fit script in"      "0|1|1" \
+    is "${what}: picture inline, fit script in"   "0|1|1" \
       "$(grep -c 'src="logo.png"' "$PAGE" 2>/dev/null)|$(grep -c 'data:image/png;base64,' "$PAGE" 2>/dev/null)|$(grep -c 'function ccFit' "$PAGE" 2>/dev/null)"
+    is "${what}: the title names the year, no placeholder left" "1|0" \
+      "$(grep -c -E 'Mon empreinte carbone Claude Code [0-9]{4} *</div>' "$PAGE" 2>/dev/null)|$(grep -c '{{' "$PAGE" 2>/dev/null)"
     is "${what}: no temp page left"               "0" "$(find "${FAKE_HOME}/tmp" -name 'claude-carbon-*.html' 2>/dev/null | wc -l | tr -d ' ')"
     rm -f "${FAKE_HOME}/out/"*.html
   done

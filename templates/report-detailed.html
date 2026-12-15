@@ -47,7 +47,7 @@
       .logo {
         font-family: "Clash Display", sans-serif;
         font-weight: 600;
-        font-size: 18px;
+        font-size: 30px;
         color: #1d1d1f;
         letter-spacing: -0.5px;
       }
@@ -203,7 +203,7 @@
       }
 
       .cta-label {
-        font-size: 15px;
+        font-size: 24px;
         color: #7a6e63;
         line-height: 1;
       }
@@ -211,22 +211,23 @@
       .cta-name {
         font-family: "Clash Display", sans-serif;
         font-weight: 600;
-        font-size: 15px;
+        font-size: 24px;
         color: #f55c0f;
       }
 
       .cta-link {
-        font-size: 12px;
+        font-size: 14px;
         color: #7a6e63;
         line-height: 1;
       }
 
+
       .footer-logo {
-        width: 28px;
-        height: 28px;
-        border-radius: 4px;
-        margin-right: 12px;
+        width: 50px;
+        height: 40px;
+        margin-right: 16px;
         flex-shrink: 0;
+        image-rendering: pixelated;
       }
 
       .open-source {
@@ -259,7 +260,7 @@
       </div>
 
       <div class="hero">
-        <div class="hero-context">Mon empreinte carbone Claude Code</div>
+        <div class="hero-context">Mon empreinte carbone Claude Code {{HERO_YEAR}}</div>
         <div class="hero-number">{{TOTAL_CO2_VALUE}}</div>
         <div class="hero-unit">{{TOTAL_CO2_UNIT}} de CO₂ estimés</div>
         <div class="hero-detail">
@@ -317,7 +318,7 @@
       </div>
 
       <div class="footer">
-        <img class="footer-logo" src="logo.png" alt="" />
+        <img class="footer-logo" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAABACAYAAACNx/A2AAAA1ElEQVR42u3avQ2DMBAGUHpPkeWyDC11JmDHUIOIopN/wPh90lW4wK+wT7anSURERETkgszL55tTAAECBNgz2Ou9ZtVwoAABArzVIt8arDRo9U0KIECAXQFGJxxtfFsD5v5PGBQgQIBdAbae4LFSSrsqPb76JgUQIECAgUX8H8Dxe3R87U0MIECAAEcugAABPgvw6sOE0o30cKcxAAECrHrv3PpSKdpIu5UDCBBgT+8Pvc4CCBAgwN+A0cYXIECAAAECBAgQ4DNAS48HCBAgQBEROc0GgCbNvNmEPgEAAAAASUVORK5CYII=" alt="" />
         <div class="cta">
           <span class="cta-label">Mesurez la vôtre&nbsp;: <span class="cta-name">claude-carbon sur GitHub</span></span>
           <span class="cta-link">github.com/gwittebolle/claude-carbon</span>
