@@ -108,14 +108,14 @@ check "not asked for: a subagent's gh pr create says nothing" "$(jq -cn --arg d 
 check "not asked for: CLAUDE_CARBON_NO_PR_AUTO keeps the line away" "$(hook 'gh pr create --fill' "$PLAIN" CLAUDE_CARBON_NO_PR_AUTO=1)" ""
 check "not asked for: gh pr create --help says nothing" "$(hook 'gh pr create --help' "$PLAIN")" ""
 check "not asked for: none of those used up the line" "$([ -e "${DATA}/pr-hinted" ] && echo yes)" ""
-# The data folder cannot be written (the database kept elsewhere): silent, on both streams
-RO="${TMPROOT}/cfg-ro"
-mkdir -p "${RO}/claude-carbon"
+# No data folder to write in (the database kept elsewhere): silent, on both streams. A
+# missing folder rather than a read-only one, which root, as in a CI container, writes in.
+NODATA="${TMPROOT}/cfg-nodata"
+mkdir -p "$NODATA"
 : >"${TMPROOT}/elsewhere.db"
-chmod 555 "${RO}/claude-carbon"
-check "not asked for: a data folder that cannot be written prints nothing at all" \
-  "$(payload 'gh pr create --fill' "$PLAIN" | env -u CLAUDE_CARBON_NO_PR_AUTO CLAUDE_CONFIG_DIR="$RO" CLAUDE_CARBON_DB="${TMPROOT}/elsewhere.db" bash "${REPO_DIR}/scripts/pr-hook.sh" 2>&1)" ""
-chmod 755 "${RO}/claude-carbon"
+check "not asked for: a data folder that is not there prints nothing at all" \
+  "$(payload 'gh pr create --fill' "$PLAIN" | env -u CLAUDE_CARBON_NO_PR_AUTO CLAUDE_CONFIG_DIR="$NODATA" CLAUDE_CARBON_DB="${TMPROOT}/elsewhere.db" bash "${REPO_DIR}/scripts/pr-hook.sh" 2>&1)" ""
+check "not asked for: and creates nothing there" "$([ -e "${NODATA}/claude-carbon" ] && echo yes)" ""
 HINT="$(hook 'gh pr create --fill' "$PLAIN")"
 check "not asked for: the first gh pr create names /carbon-pr to the user" "$(printf '%s' "$HINT" | jq -r '.systemMessage')" "claude-carbon: /carbon-pr posts this pull request's footprint as a comment."
 check "not asked for: nothing is given to Claude" "$(printf '%s' "$HINT" | jq -r 'has("hookSpecificOutput") or has("decision")')" "false"
