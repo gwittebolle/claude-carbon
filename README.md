@@ -85,6 +85,7 @@ claude-carbon is an open source Claude Code plugin that tracks the carbon footpr
 - Persists each session to a local SQLite database, so history survives the 30-day transcript purge
 - Backfills historical data from existing `~/.claude` transcripts
 - Slash commands: `/carbon-report` (text), `/carbon-card` (PNG), `/carbon-pr` (footprint of a pull request)
+- For a team: that footprint as a comment the reviewers of each pull request see, which a repository can [ask for on every PR](#for-every-pr-of-a-repository), each developer answering once
 - A public methodology with every factor sourced
 
 > **About the `$` figure.** It is an API equivalent: what your session would cost at Anthropic's pay-as-you-go API list prices. On a Pro, Max or Ultra subscription you do not pay it; it shows the value of what you used, next to its CO2. See [How it works](#how-it-works).
@@ -260,12 +261,11 @@ The number reviewers rarely see is what the PR cost to develop: your local Claud
 ```
 **Claude Code carbon report** · developing this PR
 
-| CO2e | Cost* | Tokens (in + cache write + out) | Cache reads | Sessions |
-|---|---|---|---|---|
-| **124 g** | $3.00 | 180k | 1.5M | 2 |
+**124 g CO2e** · $3.00* · 2 sessions
+≈ 0.6 km driven by car (200 g/km, world avg)
 ```
 
-Under the table come the car equivalence, a foldable token detail per model and a one-line footer.
+Those two lines are for the person who reviews the pull request. Under them a foldable block holds the tokens (uncached input, cache writes and reads, output) and the detail per model, then a one-line footer with the methodology, a link to install the plugin and how to turn the report off.
 
 How the sessions are attributed: the Stop hook stores each session's git branch (read from the transcript), and the report selects `project + branch`. Sessions recorded before this column existed carry no branch; `scripts/backfill.sh` repairs them while their transcripts are still on disk (about 30 days). A session whose last folder is a subdirectory of the repo is stored under the subdirectory's name and stays out of the sum. A session that ends on another branch than it started is attributed to where it finished.
 
@@ -282,7 +282,7 @@ The hook runs synchronously, before the agent's result reaches the session: on a
 
 #### For every PR of a repository
 
-A repository can ask for the report on its pull requests. Its maintainers commit this in `.claude/settings.json`, a change the team reviews like any other:
+A repository can ask for the report on its pull requests. Its maintainers commit this in `.claude/settings.json`, a change the team reviews like any other (after the third report someone posts by hand in a repository that does not ask, `/carbon-pr` says so, once):
 
 ```json
 { "env": { "CLAUDE_CARBON_PR": "1" } }
