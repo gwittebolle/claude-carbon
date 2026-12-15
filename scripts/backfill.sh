@@ -248,6 +248,26 @@ COMMIT;" >/dev/null 2>&1 || ERRORS=$((ERRORS + 1))
     MTIME="$(cc_mtime "$JSONL_FILE")"
     STALE="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE session_id='${SESSION_ID}' AND COALESCE(methodology_version, 1) >= 2 AND ${MTIME} > COALESCE(CAST(strftime('%s', ended_at) AS INTEGER), 0) + ${REFRESH_SLACK};" 2>/dev/null || echo 0)"
   fi
+  # Advisor pass: up to 1.25.0 the advisor's tokens were not read (usage.iterations[], see
+  # CC_JQ_FILE_USAGE). A v2 row such a version wrote or checked (agents_collected below
+  # CC_AGENTS_COLLECTED) is rebuilt from its transcripts, like a stale one, when they hold
+  # an advisor call, and stamped when they hold none and that version had read them all
+  # (2); a row below 2 with no advisor call is left to the passes below, as before. Looked
+  # for with a plain search, which the text of a conversation can also match: that row is
+  # rebuilt for nothing, once. It comes before the passes that compare a row with a parse,
+  # which now counts the advisor. A frozen row never gets here.
+  if [ "$EXISTS" -gt 0 ] && [ "$STALE" != "1" ] && [ "$ROW_VERSION" -ge 2 ]; then
+    ADV_SEEN="$(cc_sql -cmd ".timeout 5000" "$DB_PATH" "SELECT COALESCE(agents_collected, 0) FROM sessions WHERE session_id='${SESSION_ID}';" 2>/dev/null || echo "")"
+    case "$ADV_SEEN" in ''|*[!0-9]*) ADV_SEEN="$CC_AGENTS_COLLECTED" ;; esac
+    if [ "$ADV_SEEN" -lt "$CC_AGENTS_COLLECTED" ]; then
+      cc_collect_subagents "$(dirname "$JSONL_FILE")/${SESSION_ID}/subagents"
+      if LC_ALL=C grep -qF '"advisor_message"' "$JSONL_FILE" ${CC_SUB_FILES[@]+"${CC_SUB_FILES[@]}"} 2>/dev/null; then
+        STALE=1
+      elif [ "$ADV_SEEN" = "2" ]; then
+        sqlite3 -cmd ".timeout 5000" "$DB_PATH" "UPDATE sessions SET agents_collected = ${CC_AGENTS_COLLECTED} WHERE ${UNCHANGED} AND session_id='${SESSION_ID}' AND COALESCE(agents_collected, 0) = 2;" >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
   # Workflow pass: a v2 row that may lack its workflow agents (their transcripts sit in
   # <session>/subagents/workflows/) gets re-aggregated with them, while they are still on
   # disk, when they hold tokens the row lacks. A row whose writer did not read them all

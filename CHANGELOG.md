@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-15
+
+### fix: the advisor's tokens are counted
+
+With `/advisor` on, a request can call a second model. The Messages API reports that model's
+tokens apart from the answering model's, in `usage.iterations[]` entries of type
+`advisor_message`, and the plugin read only the top-level `usage` fields: the advisor's
+tokens were in neither the CO2 nor the cost. On a request Claude Code priced at $0.7024
+(Sonnet 5.5 answering, Opus 5.5 advising on 85,897 uncached input tokens), the plugin stored
+$0.3473 and 3.6 gCO2e; it now stores $0.7024 and 11.3 gCO2e. Each deduplicated message counts
+its advisor entries under the advisor's model, in its own `session_models` row and at the
+message's hour; they do not weigh in the session's dominant model, and a message left out as
+a fork's copy leaves with them. Sessions that never called an advisor do not move.
+
+What changes for stored history: the daily rescan rebuilds a session already recorded whose
+transcripts hold an advisor call, while they are still on disk (about 30 days), and only
+stamps the others as read (`agents_collected` goes from 2 to 3, the value new rows carry).
+A session whose transcripts were purged keeps its figure, and a frozen row is never
+touched. A session opened before the update keeps the earlier hook until it is restarted;
+the rescan corrects its row afterwards. The mod's own figures (the CO2 at the end of an
+answer, and the session total it pins where no status line shows one) still leave the
+advisor out: Claude Code gives a mod the name of an advisor call, not its tokens.
+METHODOLOGY.md, "Token counting and deduplication", has the detail. The per-agent usage
+cache moves to version 4. No factor or price changes, and the golden vectors do not move.
+
 ## 2026-12-14
 
 ### ci: a weekly badge with the footprint of this repository's own CI
