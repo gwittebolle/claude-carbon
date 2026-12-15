@@ -2,6 +2,17 @@
 
 ## 2026-12-15
 
+### feat(card): the card says where it comes from at the size of a feed
+
+On a `/carbon-card` PNG shown 400 px wide, as a feed shows it, the tool's name was 7 px high
+and the line under the figures 5 px. The four cards (summary and detailed, French and
+English) now carry the name at 30 px and one line at the bottom, "Measure yours:
+claude-carbon on GitHub", at 24 px, beside the plugin's molecule, with the repository's
+address under it as before. The author's logo and the faint mark behind the figures are
+gone, and `templates/logo.png` with them. A card that covers a calendar year, the default,
+names it in its title: "My 2026 Claude Code carbon footprint". The figures and their layout
+do not change.
+
 ### feat: the first pull request Claude opens names /carbon-pr, once
 
 `/carbon-pr` was described in the README only. The first time Claude runs `gh pr create` on a

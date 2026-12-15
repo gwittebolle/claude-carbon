@@ -15,7 +15,7 @@ TEMPLATE_DIR="$PROJECT_DIR/templates"
 # clone is a hidden, per-version cache directory (see cc_downloads_dir).
 EXPORT_DIR="$(cc_path "${CLAUDE_CARBON_EXPORT_DIR:-$(cc_downloads_dir)/claude-carbon}")"
 DB_PATH="$(cc_path "${CLAUDE_CARBON_DB:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/claude-carbon/carbon.db}")"
-# One scratch dir for the temp pages and the logo the local server serves.
+# One scratch dir for the temp pages the local server serves.
 CC_TMP="$(cc_tmpdir)"
 # Set here, never inherited: cleanup kills and removes what these name.
 SERVER_PID=""
@@ -99,6 +99,10 @@ if [ "$RECAP_ROWS" -gt 0 ]; then
   SINCE_LABEL_FR="janvier ${RECAP_YEAR}"
   SINCE_LABEL_EN="January ${RECAP_YEAR}"
 fi
+# The year in the card's title, when the card covers a calendar year (the default window,
+# or the year just ended in early January): "2026 ", with its space, else nothing.
+HERO_YEAR=""
+if [ "$PERIOD_GIVEN" = "0" ]; then HERO_YEAR="${RECAP_YEAR:-$YEAR} "; fi
 
 SINCE_LABEL="$SINCE_LABEL_FR"
 
@@ -384,6 +388,7 @@ inject_common() {
   local src="$1" dst="$2"
   sed \
     -e "s|{{TODAY}}|${DATE_STAMP}|g" \
+    -e "s|{{HERO_YEAR}}|${HERO_YEAR}|g" \
     -e "s|{{SINCE_LABEL}}|${SINCE_LABEL}|g" \
     -e "s|{{TOTAL_CO2_VALUE}}|${TOTAL_CO2_VALUE}|g" \
     -e "s|{{TOTAL_CO2_UNIT}}|${TOTAL_CO2_UNIT}|g" \
@@ -654,7 +659,7 @@ find_system_browser() {
 # at 1080x1080, so it opens in the browser and a screenshot of it is the card.
 # The browser gets its own copy, in the export folder next to where the PNGs would
 # be: the temp dir is cleaned by the system, and a snap browser (Ubuntu's default
-# Firefox) cannot read /tmp at all. The copy carries the logo inline and scales
+# Firefox) cannot read /tmp at all. The copy carries its picture inline and scales
 # itself down to the window: the page clips its overflow, so on a laptop screen
 # shorter than 1080px the footer was out of reach, even by scrolling.
 card_in_browser() {
@@ -666,12 +671,8 @@ card_in_browser() {
   LEAD_HTML="$EXPORT_DIR/claude-carbon-summary-${LEAD_LANG}-${FILE_TAG}.html"
   node -e '
 const fs = require("fs");
-const [src, logo, dst] = process.argv.slice(1);
-let html = fs.readFileSync(src, "utf8");
-try {
-  const uri = "data:image/png;base64," + fs.readFileSync(logo).toString("base64");
-  html = html.split("src=\"logo.png\"").join("src=\"" + uri + "\"");
-} catch (e) {}
+const [src, dst] = process.argv.slice(1);
+const html = fs.readFileSync(src, "utf8");
 const fit = `<style>html{background:#e9e4dd}body{position:fixed;top:0;left:0;transform-origin:0 0}</style>
 <script>
 function ccFit(){var s=Math.min(1,innerWidth/1080,innerHeight/1080),b=document.body;b.style.transform="scale("+s+")";b.style.left=Math.max(0,(innerWidth-1080*s)/2)+"px";}
@@ -679,10 +680,9 @@ addEventListener("DOMContentLoaded",ccFit);addEventListener("resize",ccFit);
 </script>
 `;
 fs.writeFileSync(dst, html.replace("</head>", fit + "</head>"));
-' "$(cc_native_path "$LEAD_TMP")" "$(cc_native_path "$TEMPLATE_DIR/logo.png")" "$(cc_native_path "$LEAD_HTML")" 2>/dev/null || {
-    # No copy (export folder not writable): the temp page, with the logo beside it.
+' "$(cc_native_path "$LEAD_TMP")" "$(cc_native_path "$LEAD_HTML")" 2>/dev/null || {
+    # No copy (export folder not writable): the temp page. Its one picture is inline.
     LEAD_HTML="$LEAD_TMP"
-    cp -f "$TEMPLATE_DIR/logo.png" "${CC_TMP}/logo.png" 2>/dev/null || true
   }
   for f in "$TMP_SUMMARY_FR" "$TMP_SUMMARY_EN" "$TMP_DETAILED_FR" "$TMP_DETAILED_EN"; do
     [ "$f" = "$LEAD_HTML" ] || rm -f "$f"
@@ -718,8 +718,6 @@ fi
 echo "Exporting PNGs via ${ENGINE_LABEL}..."
 
 PORT=8799
-# Copy the logo next to the pages so the server can serve it
-cp -f "$TEMPLATE_DIR/logo.png" "${CC_TMP}/logo.png" 2>/dev/null || true
 # Static file server in node rather than `python3 -m http.server`: a stock Windows
 # has no python3, and node is already required just above for Playwright. It also
 # binds the loopback interface only, where http.server defaulted to 0.0.0.0 and
