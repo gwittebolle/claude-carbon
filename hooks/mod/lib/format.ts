@@ -333,9 +333,14 @@ export function autoSetupText(
   lang: Lang,
   recent: { grams: number; sessions: number } | null = null,
   panel: boolean = true,
+  car: { divisor: number; label: string } | null = null,
 ): string {
   if (recent !== null && recent.sessions > 0 && recent.grams > 0) {
-    const total = `${formatGrams(recent.grams, lang)} ${lang === "fr" ? "en" : "in"} ${sessionsCount(recent.sessions, lang)}`;
+    // The figure people repeat: the same car distance as the pane and the cards, left
+    // out under one unit of it
+    const distance = car !== null && car.divisor > 0 ? recent.grams / car.divisor : 0;
+    const byCar = distance >= 1 ? `, ≈${NBSP}${thousands(distance, lang)} ${car?.label ?? ""}` : "";
+    const total = `${formatGrams(recent.grams, lang)} ${lang === "fr" ? "en" : "in"} ${sessionsCount(recent.sessions, lang)}${byCar}`;
     if (lang === "fr") {
       return `Vos 30 derniers jours sur cette machine${NBSP}: ${total}.${panel ? " /carbon-panel les détaille." : ""} Rien n'est envoyé.`;
     }

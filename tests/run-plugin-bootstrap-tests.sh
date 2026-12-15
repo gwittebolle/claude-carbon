@@ -79,7 +79,9 @@ check "first start: the past session is recorded" "$(rows "${CFG}/claude-carbon/
 check "first start: sentinel written" "$([ -f "${CFG}/claude-carbon/auto-setup" ] && echo yes)" "yes"
 i=0
 while ! grep -q '^done$' "${CFG}/claude-carbon/auto-setup" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
-check "first start: the sentinel says when the first read ended" "$(tr '\n' ' ' <"${CFG}/claude-carbon/auto-setup")" "2 done "
+i=0
+while [ "$(wc -l <"${CFG}/claude-carbon/auto-setup" | tr -d ' ')" -lt 3 ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+check "first start: the sentinel says that the first read ended, and when" "$(tr '\n' ' ' <"${CFG}/claude-carbon/auto-setup" | sed -E 's/[0-9]{9,} $/<epoch> /')" "2 done <epoch> "
 check "first start: the history the mod reads is written by then" "$(wc -l <"${CFG}/claude-carbon/sessions-history.tsv" 2>/dev/null | tr -d ' ')" "1"
 check "first start: no dependency marker" "$([ -f "${CFG}/claude-carbon/setup-needed" ] && echo yes)" ""
 

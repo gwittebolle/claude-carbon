@@ -57,10 +57,11 @@ if [ ! -f "$DB_PATH" ]; then
   ( set -C; echo 2 >"${DB_DIR}/auto-setup" ) 2>/dev/null || exit 0
   touch "$STAMP" 2>/dev/null || true
   # The first read of the history can take minutes on a machine with many sessions. When it
-  # ends, the history file the mod reads is written whole and the sentinel gets a second
-  # line, "done": the mod's one-time message, which gives the last 30 days, waits for it
-  # (a sentinel holding "1" is an earlier version's, whose read ended long ago).
-  cc_detach bash -c 'bash "$1/backfill.sh"; . "$1/portable-lib.sh" && cc_export_sessions "$2"; echo done >>"$3"' _ "$SCRIPT_DIR" "$DB_PATH" "${DB_DIR}/auto-setup"
+  # ends, the history file the mod reads is written whole and the sentinel gets two more
+  # lines, "done" and the time (epoch seconds): the mod's one-time message, which gives the
+  # last 30 days, waits for the first, and the first card is offered for ten days from the
+  # second (a sentinel holding "1" is an earlier version's, whose read ended long ago).
+  cc_detach bash -c 'bash "$1/backfill.sh"; . "$1/portable-lib.sh" && cc_export_sessions "$2"; { echo done; date +%s; } >>"$3"' _ "$SCRIPT_DIR" "$DB_PATH" "${DB_DIR}/auto-setup"
   exit 0
 fi
 rm -f "${DB_DIR}/setup-needed" 2>/dev/null
