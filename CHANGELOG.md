@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-15
+
+### feat: the first message after an install gives the last 30 days
+
+When the plugin has created its database by itself, the one-time message at a later session
+start said only that sessions were now recorded. It now gives what the first read found:
+"Your last 30 days on this machine: 41.2 kgCO₂ in 212 sessions. /carbon-panel shows them.
+Nothing is sent anywhere." The figure is the one the pane's 30-day view opens on. With no
+session in the last 30 days the earlier sentence stays, and `/carbon-panel` is left out when
+another plugin owns that command. The message waits for the first read of the history to
+end, so the total is never a partial one: the SessionStart hook now writes the history file
+and adds a `done` line to its `auto-setup` sentinel when that read ends (the sentinel's
+first line is `2` from this version on). No factor, price or stored figure changes.
+
 ## 2026-12-14
 
 ### ci: a weekly badge with the footprint of this repository's own CI

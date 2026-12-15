@@ -1247,7 +1247,7 @@ for (const lang of ["fr", "en"]) {
   // The tab title is the plugin's name on purpose (asked for), so it is checked apart
   pane.push(commandDescription(lang), paneHint(lang), paneUnplaced(lang));
   pane.push(currentLine(52, 140, lang), currentLine(800, 140, lang), currentLine(52, null, lang));
-  pane.push(colorNote(4, lang), noHistoryText(lang), noHistoryText(lang, ["jq", "sqlite3"]), autoSetupText(lang), emptyRangeText(lang));
+  pane.push(colorNote(4, lang), noHistoryText(lang), noHistoryText(lang, ["jq", "sqlite3"]), autoSetupText(lang), autoSetupText(lang, { grams: 41200, sessions: 212 }), autoSetupText(lang, { grams: 41200, sessions: 212 }, false), emptyRangeText(lang));
   pane.push(mascotAlt(lang), stripesAlt(lang));
   pane.push(cardButtonLabel(2026, lang), cardDraftBusy(lang), cardReadyText(lang), cardFillFailed(lang));
   pane.push(compareText(120, 100, "30d", lang), compareText(80, 100, "1y", lang), costText(12.3, lang), showLabel(lang));
