@@ -13,7 +13,9 @@
 #   4. two writers on the same session (SessionEnd's detached run overlapping a Stop hook)
 #      leave a consistent pair of tables;
 #   5. /carbon-pr's per-model table reads the split, and falls back to the row model;
-#   6. a model id carrying a quote is stored, not injected.
+#   6. a model id carrying a quote is stored, not injected;
+#   7. the advisor's tokens (usage.iterations[], type advisor_message) are counted under
+#      the advisor's model, once per message, and nothing else in iterations is.
 #
 # Every case runs against throwaway dirs (CLAUDE_CONFIG_DIR, CLAUDE_CARBON_DB); the real
 # ~/.claude is never read or written.
@@ -305,6 +307,135 @@ EOF
 payload "$S6" "$T6" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
 check "quoted model id: stored verbatim in session_models" "claude-o'pus-5'); DROP TABLE sessions; --" "$(q "SELECT model FROM session_models WHERE session_id='${S6}';")"
 check "quoted model id: sessions table intact" "1" "$(q "SELECT COUNT(*) FROM sessions WHERE session_id='${S6}';")"
+
+# ---------------------------------------------------------------- 7. the advisor's tokens
+# A request in which the API ran the advisor (/advisor): the answering model's tokens are in
+# the top-level usage fields, the advisor's only in usage.iterations[], as an entry of type
+# "advisor_message" with its own model. Figures of a real request (Claude Code 2.1.347,
+# Sonnet 5.5 answering, Opus 5.5 advising), which Claude Code priced at 0.7023534 USD. The
+# message is written three times, as Claude Code does (the call, its result, the text).
+
+S7="cccccccc-1111-2222-3333-444444444444"
+T7="${PROJ_DIR}/${S7}.jsonl"
+ADV_USAGE='"usage":{"input_tokens":4,"cache_creation_input_tokens":84694,"cache_read_input_tokens":84314,"output_tokens":68,"cache_creation":{"ephemeral_1h_input_tokens":84314,"ephemeral_5m_input_tokens":380},"iterations":[{"input_tokens":2,"output_tokens":26,"cache_read_input_tokens":0,"cache_creation_input_tokens":84314,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":84314},"type":"message"},{"input_tokens":85897,"output_tokens":572,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"type":"advisor_message","model":"claude-opus-5-5"},{"input_tokens":2,"output_tokens":42,"cache_read_input_tokens":84314,"cache_creation_input_tokens":380,"cache_creation":{"ephemeral_5m_input_tokens":380,"ephemeral_1h_input_tokens":0},"type":"message"}]}'
+adv_line() { # $1 = seconds, $2 = the message's model field ("" for none), $3 = usage
+  printf '{"type":"assistant","requestId":"ra","timestamp":"2026-12-15T09:32:%02dZ","gitBranch":"main","cwd":"/tmp/modelproj","message":{"id":"ma",%s%s}}\n' "$1" "$2" "$3"
+}
+{ adv_line 19 '"model":"claude-sonnet-5-5",' "$ADV_USAGE"
+  adv_line 25 '"model":"claude-sonnet-5-5",' "$ADV_USAGE"
+  adv_line 26 '"model":"claude-sonnet-5-5",' "$ADV_USAGE"; } > "$T7"
+TAB="$(printf '\t')"
+usage_of() { cc_session_usage "${REPO_DIR}/data/factors.json" "${REPO_DIR}/data/prices.json" "$@"; }
+line_of() { printf '%s\n' "$1" | grep "^$2" ; }
+
+U7="$(usage_of "$T7")"
+check "advisor: its tokens are a row of their own, under the advisor's model" \
+  "R${TAB}claude-opus-5-5${TAB}85897${TAB}0${TAB}0${TAB}0${TAB}572${TAB}7.6449${TAB}0.355028" "$(line_of "$U7" "R${TAB}claude-opus")"
+check "advisor: the answering model's row is what the top-level fields say" \
+  "R${TAB}claude-sonnet-5-5${TAB}84698${TAB}84694${TAB}84314${TAB}84314${TAB}68${TAB}3.6224${TAB}0.347325" "$(line_of "$U7" "R${TAB}claude-sonnet")"
+check "advisor: the session is priced as Claude Code priced the request (0.7023534 USD)" \
+  "T${TAB}170595${TAB}84694${TAB}84314${TAB}84314${TAB}640${TAB}60625900${TAB}11.2673${TAB}0.702353" "$(line_of "$U7" "T${TAB}")"
+check "advisor: the three lines of the message count once, and its advisor once" "2" "$(printf '%s\n' "$U7" | grep -c "^R${TAB}")"
+check "advisor: the session's dominant model is the answering one" "claude-sonnet-5-5" "$(line_of "$U7" "S${TAB}" | cut -f2)"
+check "advisor: an hour row for each model" "2" "$(printf '%s\n' "$U7" | grep -c "^Y${TAB}2026-12-15T09${TAB}")"
+
+payload "$S7" "$T7" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
+check "advisor, Stop hook: the advisor's row in session_models" "85897|0|0|0|572" \
+  "$(q "SELECT input_tokens||'|'||cache_creation_tokens||'|'||cache_creation_1h_tokens||'|'||cache_read_tokens||'|'||output_tokens FROM session_models WHERE session_id='${S7}' AND model='claude-opus-5-5';")"
+check "advisor, Stop hook: the session row keeps the answering model" "claude-sonnet-5-5" "$(q "SELECT model FROM sessions WHERE session_id='${S7}';")"
+check "advisor, Stop hook: CO2 and cost of both models" "11.2673|0.702353" "$(q "SELECT printf('%.4f', co2_grams)||'|'||printf('%.6f', cost_usd) FROM sessions WHERE session_id='${S7}';")"
+check "advisor, Stop hook: its tokens are dated by the hour too" "85897" "$(q "SELECT SUM(input_tokens) FROM session_hours WHERE session_id='${S7}' AND model='claude-opus-5-5';")"
+check "invariant with an advisor row" "0" "$(q "$INVARIANT")"
+
+# Rows recorded before the advisor was read (up to 1.25.0): the answering model's tokens
+# only, stamped as read whole by that version (agents_collected 2). The rescan rebuilds
+# them from their transcripts; a frozen row is never touched; a row with no advisor call
+# is only stamped.
+S7H="eeeeeeee-1111-2222-3333-444444444444" # over two days, not dated by the hour yet
+T7H="${PROJ_DIR}/${S7H}.jsonl"
+{ printf '{"type":"assistant","requestId":"rh1","timestamp":"2026-12-10T10:00:00Z","gitBranch":"main","cwd":"/tmp/modelproj","message":{"id":"mh1","model":"claude-sonnet-5-5","usage":{"input_tokens":100,"output_tokens":10}}}\n'
+  adv_line 19 '"model":"claude-sonnet-5-5",' "$ADV_USAGE"; } > "$T7H"
+payload "$S7H" "$T7H" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
+S7N="ffffffff-1111-2222-3333-444444444444" # the words in a conversation, no advisor call
+T7N="${PROJ_DIR}/${S7N}.jsonl"
+{ printf '{"type":"user","cwd":"/tmp/modelproj","timestamp":"2026-12-15T11:00:00Z","message":{"role":"user","content":"grep \\"advisor_message\\" in the logs"}}\n'
+  printf '{"type":"assistant","requestId":"rn1","timestamp":"2026-12-15T11:00:01Z","message":{"id":"mn1","model":"claude-sonnet-5-5","usage":{"input_tokens":100,"output_tokens":10}}}\n'; } > "$T7N"
+payload "$S7N" "$T7N" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
+# before_advisor <session>: its row as a version that did not read the advisor left it
+before_advisor() {
+  q "UPDATE sessions SET input_tokens = input_tokens - 85897, output_tokens = output_tokens - 572, co2_grams = co2_grams - 7.6449, cost_usd = cost_usd - 0.355028, agents_collected = 2 WHERE session_id='$1'; DELETE FROM session_models WHERE session_id='$1' AND model='claude-opus-5-5'; DELETE FROM session_hours WHERE session_id='$1' AND model='claude-opus-5-5';"
+}
+ROW7="SELECT input_tokens||'|'||output_tokens||'|'||printf('%.4f', co2_grams)||'|'||printf('%.6f', cost_usd)||'|'||agents_collected FROM sessions WHERE session_id="
+ALL7="SELECT (SELECT group_concat(quote(session_id)||quote(model)||quote(input_tokens)||quote(output_tokens)||quote(cost_usd)||quote(co2_grams)||quote(ended_at)||quote(agents_collected)||quote(timed)||quote(frozen)) FROM sessions WHERE session_id='${S7}') || '#' || (SELECT group_concat(model||input_tokens||output_tokens||cost_usd||co2_grams) FROM (SELECT * FROM session_models WHERE session_id='${S7}' ORDER BY model)) || '#' || (SELECT COALESCE(group_concat(hour_start||model||input_tokens), '') FROM (SELECT * FROM session_hours WHERE session_id='${S7}' ORDER BY hour_start, model));"
+before_advisor "$S7"
+before_advisor "$S7H"
+q "UPDATE sessions SET timed = 0 WHERE session_id='${S7H}'; DELETE FROM session_hours WHERE session_id='${S7H}'; UPDATE sessions SET agents_collected = 2 WHERE session_id IN ('${S6}', '${S7N}'); UPDATE sessions SET frozen = 1 WHERE session_id='${S7}';"
+check "advisor, rescan: the row as an earlier version left it" "84698|68|3.6224|0.347325|2" "$(q "${ROW7}'${S7}';")"
+FROZEN7="$(q "$ALL7")"
+PLAIN6="$(q "SELECT input_tokens||'|'||output_tokens||'|'||cost_usd||'|'||co2_grams||'|'||ended_at FROM sessions WHERE session_id='${S6}';")"
+CLAUDE_CONFIG_DIR="$CFG" bash "$BACKFILL" >/dev/null 2>&1
+check "advisor, rescan: a frozen row stays exactly as it is, child rows and hours too" "$FROZEN7" "$(q "$ALL7")"
+check "advisor, rescan: a row over two days gets its advisor and its hours" "170695|650|3|1|3" \
+  "$(q "SELECT input_tokens||'|'||output_tokens||'|'||agents_collected||'|'||timed||'|'||(SELECT COUNT(*) FROM session_hours WHERE session_id='${S7H}') FROM sessions WHERE session_id='${S7H}';")"
+check "advisor, rescan: a row with no advisor call is stamped, nothing else" "${PLAIN6}|3" \
+  "$(q "SELECT input_tokens||'|'||output_tokens||'|'||cost_usd||'|'||co2_grams||'|'||ended_at||'|'||agents_collected FROM sessions WHERE session_id='${S6}';")"
+check "advisor, rescan: the words in a conversation rebuild the row to the same figures" "100|10|3" \
+  "$(q "SELECT input_tokens||'|'||output_tokens||'|'||agents_collected FROM sessions WHERE session_id='${S7N}';")"
+q "UPDATE sessions SET frozen = 0 WHERE session_id='${S7}';"
+CLAUDE_CONFIG_DIR="$CFG" bash "$BACKFILL" >/dev/null 2>&1
+check "advisor, rescan: once not frozen, the row is rebuilt with the advisor's tokens" "170595|640|11.2673|0.702353|3" "$(q "${ROW7}'${S7}';")"
+check "advisor, rescan: the advisor's child row is back" "85897|572" "$(q "SELECT input_tokens||'|'||output_tokens FROM session_models WHERE session_id='${S7}' AND model='claude-opus-5-5';")"
+check "invariant after the advisor rescan" "0" "$(q "$INVARIANT")"
+SNAP7="$(q "SELECT group_concat(session_id||input_tokens||output_tokens||cost_usd||co2_grams||agents_collected||ended_at) FROM (SELECT * FROM sessions ORDER BY session_id);")"
+CLAUDE_CONFIG_DIR="$CFG" bash "$BACKFILL" >/dev/null 2>&1
+check "advisor, rescan: a third rescan changes nothing" "$SNAP7" "$(q "SELECT group_concat(session_id||input_tokens||output_tokens||cost_usd||co2_grams||agents_collected||ended_at) FROM (SELECT * FROM sessions ORDER BY session_id);")"
+
+# A message with no model string goes to its file's dominant model; the advisor has no vote
+T7B="${TMPROOT}/advisor-nomodel.jsonl"
+adv_line 19 '' "$ADV_USAGE" > "$T7B"
+U7B="$(usage_of "$T7B")"
+check "advisor: it does not vote for the dominant model" "claude-sonnet" "$(line_of "$U7B" "S${TAB}" | cut -f2)"
+check "advisor: counted beside a message without a model string" "85897|84698" \
+  "$(line_of "$U7B" "R${TAB}claude-opus-5-5" | cut -f3)|$(line_of "$U7B" "R${TAB}claude-sonnet${TAB}" | cut -f3)"
+
+# Only entries of type advisor_message with a model count; any other shape reads as none
+PLAIN_USAGE='"usage":{"input_tokens":4,"cache_creation_input_tokens":84694,"cache_read_input_tokens":84314,"output_tokens":68,"cache_creation":{"ephemeral_1h_input_tokens":84314}'
+T7C="${TMPROOT}/advisor-plain.jsonl"
+adv_line 19 '"model":"claude-sonnet-5-5",' "${PLAIN_USAGE}}" > "$T7C"
+WANT="$(usage_of "$T7C" | grep -v "^S${TAB}")"
+for SHAPE in 'null' '[]' '"x"' '[7, "x", null]' '[{"type":"message","model":"claude-opus-5-5","input_tokens":9}]' \
+  '[{"type":"advisor_message","input_tokens":9}]' '[{"type":"advisor_message","model":"","input_tokens":9}]' '[{"type":"advisor_message","model":7,"input_tokens":9}]'; do
+  adv_line 19 '"model":"claude-sonnet-5-5",' "${PLAIN_USAGE},\"iterations\":${SHAPE}}" > "$T7C"
+  check "advisor: iterations ${SHAPE} count nothing more" "$WANT" "$(usage_of "$T7C" | grep -v "^S${TAB}")"
+done
+adv_line 19 '"model":"claude-sonnet-5-5",' "${PLAIN_USAGE},\"iterations\":[{\"type\":\"advisor_message\",\"model\":\"claude-opus-5-5\",\"input_tokens\":\"many\",\"output_tokens\":5}]}" > "$T7C"
+check "advisor: a count that is not a number reads as 0" "0|5" "$(usage_of "$T7C" | grep "^R${TAB}claude-opus-5-5" | cut -f3,7 | tr '\t' '|')"
+
+# An advisor model the user excludes, or one that is not Claude's, keeps its tokens at 0
+EXCL="${TMPROOT}/factors-no-opus.json"
+jq '.exclude_models = ["opus"]' "${REPO_DIR}/data/factors.json" > "$EXCL"
+check "advisor: an excluded advisor model keeps its tokens, at 0 CO2 and cost" "85897|572|0.0000|0.000000" \
+  "$(cc_session_usage "$EXCL" "${REPO_DIR}/data/prices.json" "$T7" | grep "^R${TAB}claude-opus-5-5" | cut -f3,7,8,9 | tr '\t' '|')"
+
+# A message left out as replayed (a fork's copy) takes its advisor with it
+U7R="$(CC_REPLAY_SKIP=1 usage_of "$T7")"
+check "advisor: a replayed message leaves with its advisor's tokens" "D${TAB}255549|0" "$(line_of "$U7R" "D${TAB}")|$(printf '%s\n' "$U7R" | grep -c "^R${TAB}")"
+
+# In a subagent's transcript, read through the per-agent cache: the same lines cold and warm
+S7D="dddddddd-1111-2222-3333-444444444444"
+T7D="${PROJ_DIR}/${S7D}.jsonl"
+mkdir -p "${PROJ_DIR}/${S7D}/subagents"
+printf '{"type":"assistant","requestId":"rm","timestamp":"2026-12-15T10:00:00Z","message":{"id":"mm","model":"claude-sonnet-5-5","usage":{"input_tokens":10,"output_tokens":1}}}\n' > "$T7D"
+cp "$T7" "${PROJ_DIR}/${S7D}/subagents/agent-adv.jsonl"
+CACHE7="${TMPROOT}/usage-cache-advisor"
+mkdir -p "$CACHE7"
+NOCACHE="$(usage_of "$T7D" "${PROJ_DIR}/${S7D}/subagents/agent-adv.jsonl")"
+COLD="$(CC_USAGE_CACHE_DIR="$CACHE7" usage_of "$T7D" "${PROJ_DIR}/${S7D}/subagents/agent-adv.jsonl")"
+WARM="$(CC_USAGE_CACHE_DIR="$CACHE7" usage_of "$T7D" "${PROJ_DIR}/${S7D}/subagents/agent-adv.jsonl")"
+check "advisor in a subagent: counted" "85897" "$(line_of "$NOCACHE" "R${TAB}claude-opus-5-5" | cut -f3)"
+check "advisor in a subagent: the cache gives the same lines, cold" "$NOCACHE" "$COLD"
+check "advisor in a subagent: and warm" "$NOCACHE" "$WARM"
+check "advisor in a subagent: the entry was kept" "1" "$(cat "$CACHE7"/*.jsonl 2>/dev/null | grep -c 'agent-adv')"
 
 # ----------------------------------------------------------------
 

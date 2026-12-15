@@ -120,6 +120,14 @@ export const CARD_STAMP_FILE = "last-card-month";
 export const SETUP_NEEDED_FILE = "setup-needed";
 export const AUTO_SETUP_FILE = "auto-setup";
 
+// The sentinel's text while the first read of the history is still running: "2" on its
+// first line (the hook's mark since the read reports its end) and no "done" line yet.
+// "1" is an earlier version's mark, whose read ended long ago.
+export function autoSetupRunning(text: string): boolean {
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  return lines[0] === "2" && !lines.includes("done");
+}
+
 // The missing tools the hook named, null for anything else than its own two words
 export function parseSetupNeeded(text: string): string[] | null {
   const line = text.trim();

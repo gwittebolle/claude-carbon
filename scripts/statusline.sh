@@ -65,7 +65,8 @@ fi
 # No row yet: the first turn, whose Stop hook is still writing it as the status line
 # draws, and nothing redraws the status line after it. The transcript is short then, so
 # the status line makes the hook's own computation on it (cc_session_usage) and shows the
-# figure the database and the mod will show. Without it, the context-window estimate
+# figure the database will show (and the mod, but for an advisor's tokens, which it is not
+# given). Without it, the context-window estimate
 # counted cache reads at the full input factor: 6 g for an answer of 4.3 g. Only without a
 # row: a session whose row says 0 (excluded, or no usage yet) shows 0 rather than reading
 # its transcripts at every refresh. A first turn that starts a workflow can grow large
