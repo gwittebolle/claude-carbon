@@ -2,6 +2,17 @@
 
 ## 2026-12-15
 
+### feat: the first pull request Claude opens names /carbon-pr, once
+
+`/carbon-pr` was described in the README only. The first time Claude runs `gh pr create` on a
+machine, in a repository that does not ask for the report, the plugin's existing hook on that
+command now returns one line shown to the user, "claude-carbon: /carbon-pr posts this pull
+request's footprint as a comment." It is said once per machine (a `pr-hinted` file in the data
+folder), not to someone who was already asked the report's question in a repository, not for
+a subagent's call or `gh pr create --help`, and not at all with `CLAUDE_CARBON_NO_PR_AUTO=1`. The line is a hook
+`systemMessage`: it is not added to what Claude reads, and nothing is posted. No factor,
+price or stored figure changes.
+
 ### feat: the first message after an install gives the last 30 days
 
 When the plugin has created its database by itself, the one-time message at a later session
