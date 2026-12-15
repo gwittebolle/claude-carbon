@@ -5,39 +5,30 @@
 [![GitHub release](https://img.shields.io/github/v/release/gwittebolle/claude-carbon)](https://github.com/gwittebolle/claude-carbon/releases)
 [![CI](https://github.com/gwittebolle/claude-carbon/actions/workflows/ci.yml/badge.svg)](https://github.com/gwittebolle/claude-carbon/actions/workflows/ci.yml)
 
-claude-carbon is an open source Claude Code plugin that tracks the carbon footprint of your sessions: a live CO2 estimate computed locally from your token usage, in the terminal status line and in the Code tab of the Claude desktop app, next to the session's API-equivalent cost. In the desktop app, `/carbon-panel` opens a pane with a pixel molecule coloured by this session's CO2 against the median of your past sessions, your usage over the period you pick, its warming stripes, and a button for your yearly card.
+## Install
+
+1. In Claude Code, type:
+
+   ```text
+   /plugin install claude-carbon --marketplace gwittebolle/claude-carbon
+   ```
+
+2. Quit Claude Code completely, open it again and start a new session.
+
+Your CO2 now shows next to the session's cost:
+
+- in a terminal, in the status line: `$0.50 · 65gCO₂`
+- in the desktop app, under the prompt: `This session: 3.6 gCO₂ · $0.12`
+
+The same line works on macOS, Linux and Windows.
 
 <p align="center"><img src="https://github.com/user-attachments/assets/f52b2653-28b9-4efc-82a6-02dfe256e193" width="480" alt="claude-carbon in 16 seconds: Claude Code never shows its CO2; claude-carbon puts it in the terminal status line, then in the Claude desktop app, where /carbon-panel opens a pane with a pixel molecule coloured by this session's CO2 against the median of your past sessions"></p>
 
-## What claude-carbon does
-
-- `/carbon-panel`: a pane in the Claude desktop app with your CO2 molecule, your usage and the warming stripes of your sessions (in a terminal, the session in the band above the prompt). See [the mod](#the-mod-carbon-panel-and-the-co2-of-each-answer)
-- Adds a live CO2 estimate to the Claude Code status line, and the session's CO2 under the prompt in the Claude desktop app, each next to the session's API-equivalent cost
-- Persists each session to a local SQLite database, so history survives the 30-day transcript purge
-- Backfills historical data from existing `~/.claude` transcripts
-- Slash commands: `/carbon-report` (text), `/carbon-card` (PNG), `/carbon-pr` (footprint of a pull request)
-- A README badge with your all-time total, and a public methodology with every factor sourced
-
-> **About the `$` figure.** It is an API equivalent: what your session would cost at Anthropic's pay-as-you-go API list prices. On a Pro, Max or Ultra subscription you do not pay it; it shows the value of what you used, next to its CO2. See [How it works](#how-it-works).
-
-## Install
-
-In Claude Code, type:
-
-```text
-/plugin install claude-carbon --marketplace gwittebolle/claude-carbon
-```
-
-Claude Code asks you to confirm the marketplace, shows what the plugin installs, then asks where to install it: pick **Install for you**. The same line works on macOS, Linux and Windows. In the **Code** tab of the Claude desktop app, if the line is not taken, paste this message instead and accept when Claude asks:
+Claude Code 2.1.339 and later installs the plugin as soon as you send the line. An earlier version first asks you to confirm the marketplace, shows what the plugin installs, then asks where to install it: pick **Install for you**. In the **Code** tab of the Claude desktop app, if the line is not taken, paste this message instead and accept when Claude asks:
 
 ```text
 Install the claude-carbon plugin for me: claude plugin install claude-carbon --marketplace gwittebolle/claude-carbon
 ```
-
-Then quit Claude Code completely, open it again and start a new session. Your CO2 now shows next to the session's cost:
-
-- in a terminal, in the status line: `$0.50 · 65gCO₂`
-- in the desktop app, under the prompt: `This session: 3.6 gCO₂ · $0.12`
 
 The plugin sets that status line once, at its first session start, and only when you have none: another tool's status line is left as it is (to add the CO2 to it, see [ccstatusline](#using-with-ccstatusline)). `/carbon-report` gives your totals, and `/carbon-panel` opens the pane in the desktop app. The `$` is an API-equivalent cost, not what your subscription bills. To update later, run `/carbon-update`.
 
@@ -84,6 +75,19 @@ You can read [install.sh](install.sh) before running it. Claude Code can also ru
 </details>
 
 Not covered: the chat and Cowork tabs and the web app (claude.ai/code). Their sessions run on Anthropic's servers, so nothing reaches your machine to count.
+
+## What claude-carbon does
+
+claude-carbon is an open source Claude Code plugin that tracks the carbon footprint of your sessions: a live CO2 estimate computed locally from your token usage, in the terminal status line and in the Code tab of the Claude desktop app, next to the session's API-equivalent cost. In the desktop app, `/carbon-panel` opens a pane with a pixel molecule coloured by this session's CO2 against the median of your past sessions, your usage over the period you pick, its warming stripes, and a button for your yearly card.
+
+- `/carbon-panel`: a pane in the Claude desktop app with your CO2 molecule, your usage and the warming stripes of your sessions (in a terminal, the session in the band above the prompt). See [the mod](#the-mod-carbon-panel-and-the-co2-of-each-answer)
+- Adds a live CO2 estimate to the Claude Code status line, and the session's CO2 under the prompt in the Claude desktop app, each next to the session's API-equivalent cost
+- Persists each session to a local SQLite database, so history survives the 30-day transcript purge
+- Backfills historical data from existing `~/.claude` transcripts
+- Slash commands: `/carbon-report` (text), `/carbon-card` (PNG), `/carbon-pr` (footprint of a pull request)
+- A public methodology with every factor sourced
+
+> **About the `$` figure.** It is an API equivalent: what your session would cost at Anthropic's pay-as-you-go API list prices. On a Pro, Max or Ultra subscription you do not pay it; it shows the value of what you used, next to its CO2. See [How it works](#how-it-works).
 
 ## Example report
 
