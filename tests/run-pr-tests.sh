@@ -114,10 +114,14 @@ check "dry-run: cost total"          "yes" "$(echo "$OUT" | grep -q '\$3.00' && 
 check "dry-run: tokens total (180k)" "yes" "$(echo "$OUT" | grep -q '| 180k |' && echo yes || echo no)"
 check "dry-run: cache reads (1.5M)"  "yes" "$(echo "$OUT" | grep -q '| 1.5M |' && echo yes || echo no)"
 check "dry-run: 2 sessions"          "yes" "$(echo "$OUT" | grep -q '| 2 |' && echo yes || echo no)"
-check "dry-run: the reviewer's line first" "**124 g CO2e** · \$3.00* · 2 sessions" "$(echo "$OUT" | sed -n '4p')"
+check "dry-run: the reviewer's line first" "**124 g CO2e** · \$3.00* · 2 sessions<br>" "$(echo "$OUT" | sed -n '4p')"
 check "dry-run: the car distance under it" "yes" "$(echo "$OUT" | sed -n '5p' | grep -q '^≈ .* driven by car' && echo yes || echo no)"
 check "dry-run: the tokens fold away, their row still the first that starts with | **" "<details>|| **124 g** | \$3.00 | 180k | 1.5M | 2 |" \
   "$(echo "$OUT" | sed -n '7p')|$(echo "$OUT" | grep -m1 '^| \*\*')"
+ONE_DB="${TMPROOT}/one-session.db"
+cp "$DB2" "$ONE_DB"
+sqlite3 "$ONE_DB" "DELETE FROM sessions WHERE session_id = 's2';"
+check "dry-run: one session is one session" "yes" "$(cd "$WORKDIR" && CLAUDE_CARBON_DB="$ONE_DB" CLAUDE_CARBON_LOCALE=world bash "$PR_SCRIPT" --dry-run 2>/dev/null | sed -n '4p' | grep -q ' · 1 session<br>$' && echo yes || echo no)"
 check "dry-run: a link to the install" "yes" "$(echo "$OUT" | grep -qF '[measure yours](https://github.com/gwittebolle/claude-carbon#install)' && echo yes || echo no)"
 # s1 folded input is 100k with 40k of cache write inside: pure input 60k.
 check "dry-run: per-model detail"    "yes" "$(echo "$OUT" | grep -qF '`claude-fable-5` | 1 | 60k | 40k | 1.0M | 20k |' && echo yes || echo no)"
@@ -212,11 +216,26 @@ check "team line: not at the first report" "0" "$(echo "$OUT" | grep -c 'CLAUDE_
 check "team line: not at the second" "0" "$(post_again | grep -c 'CLAUDE_CARBON_PR')"
 THIRD="$(post_again)"
 check "team line: at the third, after the report's own line" "Posted|1" \
-  "$(echo "$THIRD" | head -1 | cut -d' ' -f1)|$(echo "$THIRD" | grep -c 'can ask for it on every pull request: commit {"env": {"CLAUDE_CARBON_PR": "1"}}')"
+  "$(echo "$THIRD" | head -1 | cut -d' ' -f1)|$(echo "$THIRD" | grep -c 'can ask for it on every pull request: add "CLAUDE_CARBON_PR": "1" under "env"')"
 check "team line: said once" "0|0" "$(post_again | grep -c 'CLAUDE_CARBON_PR')|$(post_again | grep -c 'CLAUDE_CARBON_PR')"
 check "team line: the count stops at three, one line per repository" "1|3" \
   "$(wc -l < "${POST_CFG}/claude-carbon/pr-manual.tsv" | tr -d ' ')|$(cut -f2 "${POST_CFG}/claude-carbon/pr-manual.tsv")"
 check "team line: a dry run counts nothing" "3" "$(post_again --dry-run >/dev/null; cut -f2 "${POST_CFG}/claude-carbon/pr-manual.tsv")"
+rm -f "${POST_CFG}/claude-carbon/pr-manual.tsv"
+# A key with backslashes (an origin or a folder from Windows) counts like any other
+git -C "$WORKDIR" config remote.origin.url 'C:\repos\new'
+post_again >/dev/null; post_again >/dev/null
+check "team line: a key with backslashes reaches three, on one line" "1|1|3" \
+  "$(post_again | grep -c 'on every pull request')|$(wc -l < "${POST_CFG}/claude-carbon/pr-manual.tsv" | tr -d ' ')|$(cut -f2 "${POST_CFG}/claude-carbon/pr-manual.tsv")"
+git -C "$WORKDIR" config --unset remote.origin.url 2>/dev/null || true
+rm -f "${POST_CFG}/claude-carbon/pr-manual.tsv"
+# A data folder that cannot be written: the count stays, and nothing is said
+printf '%s\t2\n' "$(cc_repo_key "$WORKDIR")" > "${POST_CFG}/claude-carbon/pr-manual.tsv"
+chmod 555 "${POST_CFG}/claude-carbon"
+if [ ! -w "${POST_CFG}/claude-carbon" ]; then
+  check "team line: not said when the count cannot be written" "0|0" "$(post_again | grep -c 'on every pull request')|$(post_again | grep -c 'on every pull request')"
+fi
+chmod 755 "${POST_CFG}/claude-carbon"
 rm -f "${POST_CFG}/claude-carbon/pr-manual.tsv"
 mkdir -p "${WORKDIR}/.claude"
 printf '{"env": {"CLAUDE_CARBON_PR": "1"}}\n' > "${WORKDIR}/.claude/settings.json"
@@ -249,7 +268,7 @@ auto_run() { # $1 = isCrossRepository, rest = options
   rm -f "$POSTED"
   (cd "$WORKDIR" && git checkout -q feat/x 2>/dev/null; git symbolic-ref HEAD refs/heads/feat/x &&
     git config remote.origin.url "git@github.com:Acme/MyProj.git" && PATH="${AUTO_STUBS}:$PATH" GH_STUB_POSTED="$POSTED" GH_STUB_CROSS="$cross" GH_STUB_URL="${GH_STUB_URL-https://github.com/acme/myproj}" \
-    CLAUDE_CARBON_DB="$DB2" CLAUDE_CARBON_LOCALE=world bash "$PR_SCRIPT" "$@" >/dev/null 2>&1)
+    CLAUDE_CONFIG_DIR="${TMPROOT}/auto-cfg" CLAUDE_CARBON_DB="$DB2" CLAUDE_CARBON_LOCALE=world bash "$PR_SCRIPT" "$@" >/dev/null 2>&1)
   echo "$?|$([ -f "$POSTED" ] && echo posted || echo nothing)"
 }
 check "auto: a PR of the repository is posted" "0|posted" "$(auto_run false --auto)"

@@ -11,9 +11,10 @@ per model, and the footer gains a link to the install. The table's first row kee
 cells in the same order, so `--summary` reads the comments of every version, and an earlier
 version reads these.
 
-Someone who posts the report by hand for the third time in a repository that does not ask
-for it is told once, after the usual line, that the repository can ask for it on every pull
-request (`CLAUDE_CARBON_PR` in its `.claude/settings.json`). The count is kept per
+Someone who posts or updates the report by hand for the third time in a repository that
+does not ask for it is told once, after the usual line, that the repository can ask for it on
+every pull request (`CLAUDE_CARBON_PR` in its `.claude/settings.json`); `/carbon-pr` passes
+both lines on. The terminal line says "1 session" for one session. The count is kept per
 repository in `pr-manual.tsv`, in the data folder. The README names that team path in its
 list of features. No factor, price or stored figure changes.
 

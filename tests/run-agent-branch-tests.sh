@@ -647,7 +647,7 @@ INSERT INTO session_models VALUES
 GOLDEN='<!-- claude-carbon-dev-report -->
 **Claude Code carbon report** · developing this PR
 
-**223 g CO2e** · $4.60* · 2 sessions
+**223 g CO2e** · $4.60* · 2 sessions<br>
 ≈ 1.1 km driven by car (200 g/km, world avg)
 
 <details>

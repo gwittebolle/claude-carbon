@@ -496,10 +496,13 @@ fi
 # line that starts with "| **" in a posted comment, and so does every earlier version.
 SESSIONS_WORD="sessions"
 [ "$N_SESSIONS" = "1" ] && SESSIONS_WORD="session"
+# A <br> holds the two lines apart on renderers that join a single newline (strict GFM)
+HEADLINE_END=""
+[ -n "$EQUIV_LINE" ] && HEADLINE_END="<br>"
 BODY="${MARKER}
 **Claude Code carbon report** · developing this PR
 
-**${CO2_DISPLAY} CO2e** · ${COST_DISPLAY}* · ${N_SESSIONS} ${SESSIONS_WORD}
+**${CO2_DISPLAY} CO2e** · ${COST_DISPLAY}* · ${N_SESSIONS} ${SESSIONS_WORD}${HEADLINE_END}
 ${EQUIV_LINE}
 
 <details>
@@ -569,10 +572,10 @@ COMMENT_ID="$(gh api "repos/{owner}/{repo}/issues/${PR_NUMBER}/comments?per_page
 
 if [ -n "$COMMENT_ID" ]; then
   gh api -X PATCH "repos/{owner}/{repo}/issues/comments/${COMMENT_ID}" --input "$BODY_FILE" >/dev/null
-  echo "Updated the dev carbon report on PR #${PR_NUMBER} (${CO2_DISPLAY} CO2e, ${N_SESSIONS} sessions on ${BRANCH})."
+  echo "Updated the dev carbon report on PR #${PR_NUMBER} (${CO2_DISPLAY} CO2e, ${N_SESSIONS} ${SESSIONS_WORD} on ${BRANCH})."
 else
   gh api -X POST "repos/{owner}/{repo}/issues/${PR_NUMBER}/comments" --input "$BODY_FILE" >/dev/null
-  echo "Posted the dev carbon report on PR #${PR_NUMBER} (${CO2_DISPLAY} CO2e, ${N_SESSIONS} sessions on ${BRANCH})."
+  echo "Posted the dev carbon report on PR #${PR_NUMBER} (${CO2_DISPLAY} CO2e, ${N_SESSIONS} ${SESSIONS_WORD} on ${BRANCH})."
 fi
 
 # Someone who posts the report by hand for the third time in a repository that does not
@@ -583,14 +586,20 @@ if [ "$AUTO" = "0" ] && ! cc_pr_asked_for "$TOPLEVEL"; then
   TEAM_KEY="$(cc_repo_key "$TOPLEVEL")"
   if [ -n "$TEAM_DIR" ] && [ -d "$TEAM_DIR" ] && [ -n "$TEAM_KEY" ]; then
     TEAM_FILE="${TEAM_DIR}/pr-manual.tsv"
-    TEAM_N="$(LC_ALL=C awk -F '\t' -v k="$TEAM_KEY" '$1 == k && $2 ~ /^[0-9]+$/ { n = $2 } END { print n + 0 }' "$TEAM_FILE" 2>/dev/null || echo 0)"
+    # The key through ENVIRON, not -v: awk reads backslashes in a -v value as escapes, and a
+    # key can hold them (an origin or a folder path from Windows)
+    TEAM_N="$(CC_KEY="$TEAM_KEY" LC_ALL=C awk -F '\t' '$1 == ENVIRON["CC_KEY"] && $2 ~ /^[0-9]+$/ { n = $2 } END { print n + 0 }' "$TEAM_FILE" 2>/dev/null || echo 0)"
     case "$TEAM_N" in ''|*[!0-9]*) TEAM_N=0 ;; esac
     if [ "$TEAM_N" -lt 3 ]; then
       TEAM_N=$((TEAM_N + 1))
-      { { LC_ALL=C awk -F '\t' -v k="$TEAM_KEY" '$1 != k' "$TEAM_FILE" 2>/dev/null || true; printf '%s\t%s\n' "$TEAM_KEY" "$TEAM_N"; } > "${TEAM_FILE}.tmp.$$" \
-        && mv -f "${TEAM_FILE}.tmp.$$" "$TEAM_FILE"; } 2>/dev/null || rm -f "${TEAM_FILE}.tmp.$$" 2>/dev/null || true
-      if [ "$TEAM_N" = "3" ]; then
-        echo "Third report posted by hand here. This repository can ask for it on every pull request: commit {\"env\": {\"CLAUDE_CARBON_PR\": \"1\"}} in its .claude/settings.json, and each developer is asked once whether to post theirs (README, \"For every PR of a repository\")."
+      # Said only once the count is written: a folder that cannot be written says nothing
+      if { { CC_KEY="$TEAM_KEY" LC_ALL=C awk -F '\t' '$1 != ENVIRON["CC_KEY"]' "$TEAM_FILE" 2>/dev/null || true; printf '%s\t%s\n' "$TEAM_KEY" "$TEAM_N"; } > "${TEAM_FILE}.tmp.$$" \
+        && mv -f "${TEAM_FILE}.tmp.$$" "$TEAM_FILE"; } 2>/dev/null; then
+        if [ "$TEAM_N" = "3" ]; then
+          echo "Third time the report is posted or updated by hand here. This repository can ask for it on every pull request: add \"CLAUDE_CARBON_PR\": \"1\" under \"env\" in its .claude/settings.json, and each developer is asked once whether to post theirs (README, \"For every PR of a repository\")."
+        fi
+      else
+        rm -f "${TEAM_FILE}.tmp.$$" 2>/dev/null || true
       fi
     fi
   fi
