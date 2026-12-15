@@ -59,7 +59,7 @@ type World = {
   // What the SessionStart hook left: the tools it misses (setup-needed), and the mark
   // that it created the database by itself (auto-setup)
   setupNeeded?: string;
-  autoSetup?: boolean | string;
+  autoSetup?: boolean | string | (() => string);
   // Another extension already took /carbon-panel
   commandTaken?: boolean;
   // What the prompt box holds
@@ -160,7 +160,9 @@ function world(on: any, options: World = {}) {
         ? { value: "1\n" }
         : typeof options.autoSetup === "string"
           ? { value: options.autoSetup }
-          : { deny: "not found" };
+          : typeof options.autoSetup === "function"
+            ? { value: options.autoSetup() }
+            : { deny: "not found" };
     if (path.endsWith("/.claude-plugin/plugin.json"))
       return { value: JSON.stringify({ name: PLUGIN, version: "1.12.5" }) };
     if (path.endsWith("/data/prices.json")) return { deny: "not found" };
@@ -951,7 +953,7 @@ describe("the /carbon-panel pane", () => {
     await startSession($);
     await startSession($);
     expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
-      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions. /carbon-panel les détaille. Rien n'est envoyé.",
+      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions, ≈ 113 km en voiture. /carbon-panel les détaille. Rien n'est envoyé.",
     ]);
   });
 
@@ -966,7 +968,7 @@ describe("the /carbon-panel pane", () => {
     const { toasts } = world(on, { autoSetup: "2\ndone\n" });
     await startSession($);
     expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
-      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions. /carbon-panel les détaille. Rien n'est envoyé.",
+      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions, ≈ 113 km en voiture. /carbon-panel les détaille. Rien n'est envoyé.",
     ]);
   });
 
@@ -983,18 +985,52 @@ describe("the /carbon-panel pane", () => {
     const { toasts } = world(on, { autoSetup: true, commandTaken: true });
     await startSession($);
     expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
-      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions. Rien n'est envoyé.",
+      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions, ≈ 113 km en voiture. Rien n'est envoyé.",
     ]);
   });
 
-  test("the /carbon-panel hint comes alone: the word on the database waits for the next session", async ($: any, on: any) => {
-    const { toasts } = world(on, { hinted: false, autoSetup: true });
+  test("the word on the database names /carbon-panel: the pane's own hint does not follow it", async ($: any, on: any) => {
+    const { store, toasts } = world(on, { hinted: false, autoSetup: true });
+    await startSession($);
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual(["Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions, ≈ 113 km en voiture. /carbon-panel les détaille. Rien n'est envoyé."]);
+    expect(store.get("pane.hinted")).toBe(true);
     await startSession($);
     expect(toasts).toHaveLength(1);
-    expect(toasts[0]).toContain("/carbon-panel");
+  });
+
+  test("when /carbon-panel is someone else's, its hint is never marked as given", async ($: any, on: any) => {
+    const { store } = world(on, { hinted: false, autoSetup: true, commandTaken: true });
+    await startSession($);
+    expect(store.get("pane.hinted")).toBeUndefined();
+  });
+
+  test("a first session: the welcome at its start, the 30 days once an answer has ended", async ($: any, on: any) => {
+    const { toasts } = world(on, { welcomed: false, hinted: false, autoSetup: "2\ndone\n1791806400\n" });
+    await startSession($);
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual(["Le CO₂ s'affiche maintenant pour chaque réponse."]);
+    await $.turn.start({ text: "go", turnId: "turn-1" });
+    await $.turn.complete({ answer: "ok", durationMs: 10, isAborted: false, turnId: "turn-1", reason: "answer" });
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
+      "Le CO₂ s'affiche maintenant pour chaque réponse.",
+      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions, ≈ 113 km en voiture. /carbon-panel les détaille. Rien n'est envoyé.",
+    ]);
+    await $.turn.start({ text: "go", turnId: "turn-2" });
+    await $.turn.complete({ answer: "ok", durationMs: 10, isAborted: false, turnId: "turn-2", reason: "answer" });
     await startSession($);
     expect(toasts).toHaveLength(2);
-    expect(toasts[1]).toContain("30 derniers jours sur cette machine");
+  });
+
+  test("while the first read runs the session waits, and says the 30 days at the answer that follows its end", async ($: any, on: any) => {
+    let sentinel = "2\n";
+    const { toasts } = world(on, { hinted: false, autoSetup: () => sentinel });
+    await startSession($);
+    await $.turn.start({ text: "go", turnId: "turn-1" });
+    await $.turn.complete({ answer: "ok", durationMs: 10, isAborted: false, turnId: "turn-1", reason: "answer" });
+    expect(toasts).toEqual([]);
+    sentinel = "2\ndone\n1791806400\n";
+    await $.turn.start({ text: "go", turnId: "turn-2" });
+    await $.turn.complete({ answer: "ok", durationMs: 10, isAborted: false, turnId: "turn-2", reason: "answer" });
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual(["Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions, ≈ 113 km en voiture. /carbon-panel les détaille. Rien n'est envoyé."]);
   });
 
   test("a creation that left no history is not announced", async ($: any, on: any) => {

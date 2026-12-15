@@ -2,6 +2,23 @@
 
 ## 2026-12-15
 
+### feat: a new install hears its last 30 days in its first session, and is offered a card
+
+After an install that read its history by itself, the 30-day figure came at the third session
+start, behind the welcome and the `/carbon-panel` hint. It now comes as soon as the first
+read of the history ends: at the end of an answer of the first session, or at the next
+session start when no other message is due there. It carries the car distance the pane and
+the cards give: "Your last 30 days on this machine: 41.2 kgCO₂ in 212 sessions, ≈ 290 km
+driven by car. /carbon-panel shows them. Nothing is sent anywhere." Since it names
+`/carbon-panel`, the pane's separate one-time hint is not shown after it.
+
+For ten days from the end of that first read, outside the first ten days of a month and
+December, the status line and the mod's entry end with `📊 Last 30 days: 41.2kgCO₂ ·
+/carbon-card`. It needs CO2 on seven days, follows `CLAUDE_CARBON_NO_CARD_NUDGE` and
+`CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY`, and a card made in the month clears it. The
+SessionStart hook writes the time the first read ended as a third line of its `auto-setup`
+sentinel. No factor, price or stored figure changes.
+
 ### docs: the README opens on the install
 
 The install came after the introduction, the demo and the list of features. It now sits right

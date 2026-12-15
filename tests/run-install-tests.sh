@@ -535,6 +535,31 @@ FAKEDATE
   PREV_MONTH="2026-10"
   check "nudge, November: past the 10th it is gone" "" "$(nudge_line)"
 
+  # A new install's first card: past the 10th, for ten days from the end of the hook's
+  # first read of the history (the third line of its sentinel), over the last 30 days.
+  # The same seven November days; December's first day is still to come.
+  REAL_NOW="$("$REAL_DATE" +%s)"
+  printf '2\ndone\n%s\n' "$((REAL_NOW - 2 * 86400))" > "${CFG}/claude-carbon/auto-setup"
+  check "first card: the last 30 days, past the 10th" "📊 Last 30 days: 10.5kgCO₂ · /carbon-card" "$(nudge_line)"
+  check "first card: cached under its own period" "2026-11-20/30d 10500" "$(cat "${CFG}/claude-carbon/last-month-total" 2>/dev/null)"
+  check "first card: the opt-out by number silences it" "" "$(CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY=0 nudge_line)"
+  check "first card: and the opt-out by name" "" "$(CLAUDE_CARBON_NO_CARD_NUDGE=1 nudge_line)"
+  echo "2026-11" > "${CFG}/claude-carbon/last-card-month"
+  check "first card: a card made this month clears it" "" "$(nudge_line)"
+  echo "2026-10" > "${CFG}/claude-carbon/last-card-month"
+  printf '2\ndone\n%s\n' "$((REAL_NOW - 11 * 86400))" > "${CFG}/claude-carbon/auto-setup"
+  check "first card: gone on the eleventh day" "" "$(nudge_line)"
+  printf '2\n' > "${CFG}/claude-carbon/auto-setup"
+  check "first card: not while the first read runs" "" "$(nudge_line)"
+  printf '1\n' > "${CFG}/claude-carbon/auto-setup"
+  check "first card: not for an earlier version's sentinel" "" "$(nudge_line)"
+  printf '2\r\ndone\r\n%s\r\n' "$((REAL_NOW - 86400))" > "${CFG}/claude-carbon/auto-setup"
+  check "first card: a sentinel with CRLF reads the same" "📊 Last 30 days: 10.5kgCO₂ · /carbon-card" "$(nudge_line)"
+  FAKE_D="05"
+  check "first card: on the calendar's own days the closed month decides (October: nothing)" "" "$(nudge_line)"
+  rm -f "${CFG}/claude-carbon/auto-setup"
+  FAKE_D="20"
+
   # January, the first days: the year just ended, whole (seven December days at 1500 g and
   # one session of the year before; the 50000 g of January's first day stay out)
   FAKE_YM="2027-01"

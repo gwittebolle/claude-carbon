@@ -121,6 +121,10 @@ card keeps those ten days even when the reminder is turned off). `CLAUDE_CARBON_
 moves the cut-off (0 removes the nudge, December included), `CLAUDE_CARBON_NO_CARD_NUDGE=1` removes the nudge. Nothing is posted anywhere:
 sharing stays a human decision.
 
+A new install gets one more: for ten days after the plugin has read the history already on disk,
+outside those calendar days, the status line ends with `📊 Last 30 days: 41.2kgCO₂ · /carbon-card`,
+under the same seven days of CO2 and the same two settings. A card made in the month clears it.
+
 <details>
 <summary>Advanced options (CLI)</summary>
 
@@ -429,7 +433,7 @@ The plugin alone records your sessions, and sets the terminal status line when y
 /plugin install claude-carbon --marketplace gwittebolle/claude-carbon
 ```
 
-At the first session start after the install, the plugin creates its database in `~/.claude/claude-carbon/` and fills it with the sessions whose transcripts are still on disk (about the last 30 days, every project), then records each session as it goes. A one-time message says so at one of the next session starts, with the CO2 of the last 30 days it found. It needs `jq` and `sqlite3`: when one is missing nothing is created, and `/carbon-panel` names it. This happens once: a database you delete is not brought back (delete the `auto-setup` file beside it to ask for a new one), a database path set with `CLAUDE_CARBON_DB` is never created for you, and `CLAUDE_CARBON_NO_AUTOSETUP=1` turns it off. From then on the daily background check for a newer release runs as it does for the installer (`CLAUDE_CARBON_NO_UPDATE_NOTIFIER=1` to opt out).
+At the first session start after the install, the plugin creates its database in `~/.claude/claude-carbon/` and fills it with the sessions whose transcripts are still on disk (about the last 30 days, every project), then records each session as it goes. A one-time message says so as soon as that read ends, at the end of an answer or at the next session start, with the CO2 of the last 30 days it found and its distance by car: `Your last 30 days on this machine: 41.2 kgCO₂ in 212 sessions, ≈ 290 km driven by car. /carbon-panel shows them. Nothing is sent anywhere.` It needs `jq` and `sqlite3`: when one is missing nothing is created, and `/carbon-panel` names it. This happens once: a database you delete is not brought back (delete the `auto-setup` file beside it to ask for a new one), a database path set with `CLAUDE_CARBON_DB` is never created for you, and `CLAUDE_CARBON_NO_AUTOSETUP=1` turns it off. From then on the daily background check for a newer release runs as it does for the installer (`CLAUDE_CARBON_NO_UPDATE_NOTIFIER=1` to opt out).
 
 #### In a team repository
 

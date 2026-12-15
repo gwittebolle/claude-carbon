@@ -104,6 +104,7 @@ import {
   sessionLine,
   updateHint,
   cardHint,
+  recentCardHint,
   yearCardHint,
   showLabel,
   stripesAlt,
@@ -157,6 +158,7 @@ import {
   parseSetupNeeded,
   SETUP_NEEDED_FILE,
   AUTO_SETUP_FILE,
+  autoSetupDoneAt,
   autoSetupRunning,
   cardNudge,
   cardNudgeOpen,
@@ -402,7 +404,9 @@ const cardHintState: {
   untilDay: number;
   day: string;
   rows: ReturnType<typeof parseHistory>;
-} = { stampFile: null, untilDay: CARD_NUDGE_UNTIL_DAY, day: "", rows: [] };
+  // When the hook's first read of the history ended (a new install), for the first card
+  firstRead: number | null;
+} = { stampFile: null, untilDay: CARD_NUDGE_UNTIL_DAY, day: "", rows: [], firstRead: null };
 
 // The last 30 days of a history file, as the pane sums them on its 30-day view: the CO2
 // where it was emitted when the sessions are dated by the hour, each session counted
@@ -429,10 +433,52 @@ async function recentTotal(
   }
 }
 
+// The one-time word on a database the hook created by itself, with the last 30 days its
+// first read found. "waiting": that read still runs, or nothing draws here yet (asked
+// again later); "said"; "none": nothing to say on this machine (already said, or no
+// sentinel: an install by the installer). The message names /carbon-panel when the
+// command is this plugin's, which is also the pane's one-time hint: that one is then
+// not shown.
+async function announceSetup(
+  $: EngineInterface,
+  lang: Lang,
+  sentinelFile: string,
+  panelOurs: boolean,
+  car: CarEquivalence | null,
+): Promise<"said" | "waiting" | "none"> {
+  if (pane.historyFile === null) return "none";
+  if ((await $.store.get(AUTO_SETUP_KEY)) === true) return "none";
+  let sentinel: unknown;
+  try {
+    sentinel = await $.fs.read(sentinelFile);
+  } catch {
+    return "none";
+  }
+  if (typeof sentinel !== "string") return "none";
+  if (autoSetupRunning(sentinel)) return "waiting";
+  cardHintState.firstRead = autoSetupDoneAt(sentinel);
+  let historyText: unknown;
+  try {
+    historyText = await $.fs.read(pane.historyFile);
+  } catch {
+    return "waiting";
+  }
+  if (typeof historyText !== "string") return "waiting";
+  if ((await $.session.surfaces()).length === 0) return "waiting";
+  const recent = await recentTotal($, historyText, pane.historyFile);
+  $.ui.toast(autoSetupText(lang, recent, panelOurs, car), { timeoutMs: 10000 });
+  await $.store.set(AUTO_SETUP_KEY, true);
+  if (recent !== null && recent.sessions > 0 && recent.grams > 0 && panelOurs)
+    await $.store.set(HINT_KEY, true);
+  return "said";
+}
+
 async function cardHintOf($: EngineInterface, lang: Lang): Promise<string | null> {
   if (cardHintState.stampFile === null || pane.historyFile === null) return null;
   const now = await $.clock.now();
-  if (!cardNudgeOpen(now, cardHintState.untilDay)) return null;
+  // Outside the calendar's days, only a new install's first card can show
+  if (!cardNudgeOpen(now, cardHintState.untilDay) && cardHintState.firstRead === null)
+    return null;
   const today = new Date(now).toDateString();
   if (cardHintState.day !== today) {
     // Kept for the day once read: a file not there yet, or not readable now, is retried
@@ -461,11 +507,17 @@ async function cardHintOf($: EngineInterface, lang: Lang): Promise<string | null
   } catch {
     stamp = null;
   }
-  const nudge = cardNudge(cardHintState.rows, now, stamp, cardHintState.untilDay);
+  const nudge = cardNudge(
+    cardHintState.rows,
+    now,
+    stamp,
+    cardHintState.untilDay,
+    cardHintState.firstRead,
+  );
   if (nudge === null) return null;
-  return "year" in nudge
-    ? yearCardHint(nudge.year, nudge.grams, lang)
-    : cardHint(nudge.month, nudge.grams, lang);
+  if ("year" in nudge) return yearCardHint(nudge.year, nudge.grams, lang);
+  if ("days" in nudge) return recentCardHint(nudge.days, nudge.grams, lang);
+  return cardHint(nudge.month, nudge.grams, lang);
 }
 
 async function loadPaneHistory($: EngineInterface) {
@@ -720,6 +772,13 @@ export const register: Register = (on, options) => {
   // The history as this session last read or wrote it: an answer's figure is ready
   // before the engine draws its line, with no store read in between.
   let known: History | null = null;
+  // The one-time word on a database the hook created (announceSetup): its sentinel, whether
+  // /carbon-panel is this plugin's here, and whether it is still to be said in this session
+  let setup: { file: string | null; panelOurs: boolean; pending: boolean } = {
+    file: null,
+    panelOurs: false,
+    pending: false,
+  };
   // When each duration line was first drawn, by requestId: only a line first drawn
   // as a turn ends takes that turn's figure, never one drawn again later. Kept here,
   // since a drawing never writes $.state.
@@ -812,6 +871,18 @@ export const register: Register = (on, options) => {
         : updateFlagPaths(stateEnv);
       pane.setupFile = statePath(stateEnv, SETUP_NEEDED_FILE);
       autoSetupFile = statePath(stateEnv, AUTO_SETUP_FILE);
+      // When the hook's first read ended, for the first card's hint (none: an earlier
+      // sentinel, or an install by the installer)
+      cardHintState.firstRead = null;
+      if (autoSetupFile !== null) {
+        try {
+          const sentinel = await $.fs.read(autoSetupFile);
+          if (typeof sentinel === "string")
+            cardHintState.firstRead = autoSetupDoneAt(sentinel);
+        } catch {
+          cardHintState.firstRead = null;
+        }
+      }
       cardHintState.stampFile = isSet(await $.env.get("CLAUDE_CARBON_NO_CARD_NUDGE"))
         ? null
         : statePath(stateEnv, CARD_STAMP_FILE);
@@ -850,9 +921,7 @@ export const register: Register = (on, options) => {
       // The pane opens on what could be read.
     }
 
-    // Last: a taken name throws, and nothing above depends on it. Someone welcomed
-    // before the pane existed then hears of /carbon-panel once, if it is ours; a welcome
-    // shown in this very session waits for the next one: one toast at a time.
+    // Last: a taken name throws, and nothing above depends on it.
     let panelOurs = false;
     try {
       await $.command.register({
@@ -861,7 +930,31 @@ export const register: Register = (on, options) => {
         immediate: true,
       });
       panelOurs = true;
-      if (history.welcomed && e.isInteractive) {
+    } catch {
+      // /carbon-panel is someone else's here: the rest of the mod works without it.
+    }
+
+    // The hook created the database by itself (the plugin installed alone): the last 30
+    // days its first read found are said once. At this session start when no other toast
+    // is due here; otherwise, or while that read still runs, at the end of an answer of
+    // this session (setup.pending). One toast at a time.
+    setup = { file: autoSetupFile, panelOurs, pending: false };
+    if (autoSetupFile !== null && e.isInteractive) {
+      try {
+        const said = otherToastDue
+          ? "waiting"
+          : await announceSetup($, lang, autoSetupFile, panelOurs, car);
+        if (said !== "none") otherToastDue = true;
+        setup.pending = said === "waiting";
+      } catch {
+        // Asked again at the next session start.
+      }
+    }
+
+    // Someone welcomed before the pane existed hears of /carbon-panel once, if it is ours
+    // and nothing else is said in this session: the word above names it too.
+    try {
+      if (panelOurs && history.welcomed && e.isInteractive && !otherToastDue) {
         const hinted = (await $.store.get(HINT_KEY)) === true;
         const surfaces = await $.session.surfaces();
         if (!hinted && surfaces.length > 0) {
@@ -871,38 +964,7 @@ export const register: Register = (on, options) => {
         }
       }
     } catch {
-      // /carbon-panel is someone else's here: the rest of the mod works without it.
-    }
-
-    // The hook created the database by itself (the plugin installed alone): said once,
-    // at a session start with no other toast, and only once the history file is there,
-    // which a creation that failed never writes.
-    try {
-      if (
-        !otherToastDue &&
-        e.isInteractive &&
-        autoSetupFile !== null &&
-        pane.historyFile !== null
-      ) {
-        const announced = (await $.store.get(AUTO_SETUP_KEY)) === true;
-        // The sentinel first: without it nothing else is read. While the hook's first
-        // read of the history still runs, the total would be partial: said at a later
-        // session start.
-        const sentinel = announced ? null : await $.fs.read(autoSetupFile);
-        if (typeof sentinel === "string" && !autoSetupRunning(sentinel)) {
-          const historyText = await $.fs.read(pane.historyFile);
-          const surfaces =
-            typeof historyText === "string" ? await $.session.surfaces() : [];
-          if (typeof historyText === "string" && surfaces.length > 0) {
-            const recent = await recentTotal($, historyText, pane.historyFile);
-            $.ui.toast(autoSetupText(lang, recent, panelOurs), { timeoutMs: 10000 });
-            await $.store.set(AUTO_SETUP_KEY, true);
-          }
-        }
-      }
-    } catch {
-      // No sentinel (an install by the installer, or nothing set up yet), or no history
-      // file yet: said at a later session start.
+      // Said at a later session start.
     }
 
     return next(e);
@@ -1095,6 +1157,14 @@ export const register: Register = (on, options) => {
           welcomed: history.welcomed || isWelcome,
         };
         await $.store.set(HISTORY_KEY, known);
+      }
+      // The word on the database, once the hook's first read of the history has ended:
+      // not beside the welcome
+      if (setup.pending && setup.file !== null && !isWelcome) {
+        const said = await announceSetup($, lang, setup.file, setup.panelOurs, car).catch(
+          () => "waiting" as const,
+        );
+        if (said !== "waiting") setup.pending = false;
       }
       await update($, session, (total) => ({
         ...total,

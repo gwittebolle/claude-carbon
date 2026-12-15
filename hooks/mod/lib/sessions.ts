@@ -128,6 +128,16 @@ export function autoSetupRunning(text: string): boolean {
   return lines[0] === "2" && !lines.includes("done");
 }
 
+// When that first read ended, in ms since the epoch: the line after "done" (epoch
+// seconds), which the hook writes from the version that offers a first card. Null for an
+// earlier sentinel, or one that does not read.
+export function autoSetupDoneAt(text: string): number | null {
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  const at = lines.indexOf("done");
+  const seconds = at < 0 ? NaN : Number(lines[at + 1] ?? "");
+  return /^\d+$/.test(lines[at + 1] ?? "") && seconds > 0 ? seconds * 1000 : null;
+}
+
 // The missing tools the hook named, null for anything else than its own two words
 export function parseSetupNeeded(text: string): string[] | null {
   const line = text.trim();
@@ -207,6 +217,10 @@ export function newestRelease(
 
 export const CARD_NUDGE_UNTIL_DAY = 10;
 const CARD_NUDGE_MIN_DAYS = 7;
+// After an install that read its history by itself: the first card is offered for this
+// many days, over the last 30 days, where the calendar's own nudge is not showing.
+export const FIRST_CARD_DAYS = 10;
+const FIRST_CARD_SPAN_DAYS = 30;
 
 // The status line's monthly nudge: from the 1st to the `untilDay`th, unless a card was made
 // this month (the stamp), the month just closed and its total, as the card's bar for it
@@ -240,11 +254,36 @@ export function cardNudge(
   nowMs: number,
   stamp: string | null,
   untilDay: number = CARD_NUDGE_UNTIL_DAY,
-): { month: number; grams: number } | { year: number; grams: number } | null {
+  firstReadMs: number | null = null,
+): { month: number; grams: number } | { year: number; grams: number } | { days: number; grams: number } | null {
   const now = new Date(nowMs);
   const pad = (n: number) => String(n).padStart(2, "0");
-  if (!cardNudgeOpen(nowMs, untilDay)) return null;
   if (stamp?.trim() === `${now.getFullYear()}-${pad(now.getMonth() + 1)}`) return null;
+  if (!cardNudgeOpen(nowMs, untilDay)) {
+    // Outside the calendar's days: the first card of a new install, over the last 30 days
+    // as the pane's 30-day view counts them, under the same seven days of CO2
+    if (
+      !(untilDay > 0) ||
+      firstReadMs === null ||
+      nowMs < firstReadMs ||
+      nowMs - firstReadMs > FIRST_CARD_DAYS * DAY_MS
+    )
+      return null;
+    const from = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - (FIRST_CARD_SPAN_DAYS - 1),
+    ).getTime();
+    const recentDays = new Set<string>();
+    let recentGrams = 0;
+    for (const row of rows) {
+      if (row.at < from || row.at > nowMs) continue;
+      if (row.grams > 0) recentDays.add(dayKey(row.at));
+      recentGrams += row.grams;
+    }
+    if (recentDays.size < CARD_NUDGE_MIN_DAYS || !(recentGrams > 0)) return null;
+    return { days: FIRST_CARD_SPAN_DAYS, grams: recentGrams };
+  }
   if (now.getMonth() === 11 || now.getMonth() === 0) {
     const yearNumber = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
     const year = String(yearNumber);

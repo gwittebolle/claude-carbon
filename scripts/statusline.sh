@@ -436,6 +436,8 @@ if [ -z "${CLAUDE_CARBON_NO_CARD_NUDGE:-}" ]; then
   # December: open the whole month, unless the last day is 0 (the opt-out by number)
   NUDGE_LAST="$NUDGE_UNTIL"
   if [ "${THIS_MONTH#*-}" = "12" ] && [ "$NUDGE_UNTIL" -gt 0 ] 2>/dev/null; then NUDGE_LAST=31; fi
+  NUDGE_PERIOD=""
+  NUDGE_NAME=""
   if [ "$CARD_STAMP" != "$THIS_MONTH" ] && [ "$TODAY_DAY" -le "$NUDGE_LAST" ] 2>/dev/null; then
     PREV_Y="${THIS_MONTH%-*}"
     PREV_M="$((10#${THIS_MONTH#*-} - 1))"
@@ -451,6 +453,26 @@ if [ -z "${CLAUDE_CARBON_NO_CARD_NUDGE:-}" ]; then
       NUDGE_PERIOD="$PREV_Y"
       NUDGE_NAME="$PREV_Y"
     fi
+  elif [ "$CARD_STAMP" != "$THIS_MONTH" ] && [ "$NUDGE_UNTIL" -gt 0 ] 2>/dev/null; then
+    # Outside those days, a new install is offered its first card: for ten days from the
+    # end of the hook's first read of the history (the third line of its auto-setup
+    # sentinel, epoch seconds; see safety-rescan.sh), over the last 30 days, as the mod
+    # offers it. Under the same seven days of CO2.
+    FIRST_READ=""
+    { read -r _ && read -r _ && read -r FIRST_READ; } < "${CONFIG_DIR}/claude-carbon/auto-setup" 2>/dev/null || true
+    FIRST_READ="${FIRST_READ%$'\r'}"
+    case "$FIRST_READ" in
+      ''|*[!0-9]*) ;;
+      *)
+        FIRST_AGE="$(( $(date +%s) - FIRST_READ ))"
+        if [ "$FIRST_AGE" -ge 0 ] && [ "$FIRST_AGE" -le 864000 ]; then
+          NUDGE_PERIOD="30d"
+          NUDGE_NAME="Last 30 days"
+        fi
+        ;;
+    esac
+  fi
+  if [ -n "$NUDGE_PERIOD" ]; then
     TOTAL_FILE="${CONFIG_DIR}/claude-carbon/last-month-total"
     # The day and what is summed: a figure cached for a month is never shown as a year's
     printf -v TOTAL_KEY '%s-%02d/%s' "$THIS_MONTH" "$TODAY_DAY" "$NUDGE_PERIOD"
@@ -460,7 +482,10 @@ if [ -z "${CLAUDE_CARBON_NO_CARD_NUDGE:-}" ]; then
       PREV_TOTAL=""
       if [ -f "$DB_PATH" ] && command -v sqlite3 >/dev/null 2>&1; then
         # The card's monthly bar: the same slices, local months, excluded rows left out.
-        if [ "${#NUDGE_PERIOD}" = "4" ]; then
+        if [ "$NUDGE_PERIOD" = "30d" ]; then
+          NUDGE_TODAY="$(date +%Y-%m-%d)"
+          NUDGE_LO="$(cc_local_epoch "$NUDGE_TODAY" '-29 days')"; NUDGE_HI="$(cc_local_epoch "$NUDGE_TODAY" '+1 day')"
+        elif [ "${#NUDGE_PERIOD}" = "4" ]; then
           NUDGE_LO="$(cc_local_epoch "${NUDGE_PERIOD}-01-01")"; NUDGE_HI="$(cc_local_epoch "${NUDGE_PERIOD}-01-01" '+1 year')"
         else
           NUDGE_LO="$(cc_local_epoch "${NUDGE_PERIOD}-01")"; NUDGE_HI="$(cc_local_epoch "${NUDGE_PERIOD}-01" '+1 month')"

@@ -194,6 +194,13 @@ export function yearCardHint(year: number, grams: number, lang: Lang): string {
   return `📊 ${year}${lang === "fr" ? `${NBSP}:` : ":"} ${formatGrams(grams, lang)} · /carbon-card`;
 }
 
+// A new install's: the last 30 days its first read found
+export function recentCardHint(days: number, grams: number, lang: Lang): string {
+  return lang === "fr"
+    ? `📊 ${days} derniers jours${NBSP}: ${formatGrams(grams, lang)} · /carbon-card`
+    : `📊 Last ${days} days: ${formatGrams(grams, lang)} · /carbon-card`;
+}
+
 export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string };
 
 const WEEKDAYS_FR = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
@@ -333,9 +340,14 @@ export function autoSetupText(
   lang: Lang,
   recent: { grams: number; sessions: number } | null = null,
   panel: boolean = true,
+  car: { divisor: number; label: string } | null = null,
 ): string {
   if (recent !== null && recent.sessions > 0 && recent.grams > 0) {
-    const total = `${formatGrams(recent.grams, lang)} ${lang === "fr" ? "en" : "in"} ${sessionsCount(recent.sessions, lang)}`;
+    // The figure people repeat: the same car distance as the pane and the cards, left
+    // out under one unit of it
+    const distance = car !== null && car.divisor > 0 ? recent.grams / car.divisor : 0;
+    const byCar = distance >= 1 ? `, ≈${NBSP}${thousands(distance, lang)} ${car?.label ?? ""}` : "";
+    const total = `${formatGrams(recent.grams, lang)} ${lang === "fr" ? "en" : "in"} ${sessionsCount(recent.sessions, lang)}${byCar}`;
     if (lang === "fr") {
       return `Vos 30 derniers jours sur cette machine${NBSP}: ${total}.${panel ? " /carbon-panel les détaille." : ""} Rien n'est envoyé.`;
     }

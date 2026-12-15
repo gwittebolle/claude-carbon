@@ -791,6 +791,44 @@ describe("desktop", () => {
     );
   });
 
+  // A new install's first card. The 12th of October: the calendar's own hint is closed.
+  const FIRST_CARD_NOW = new Date(2026, 9, 12, 9).getTime();
+  const FIRST_CARD_DAYS = [1, 2, 3, 4, 5, 6, 7]
+    .map((d) => `s${d}\t${new Date(2026, 9, d, 12).getTime() / 1000}\t12000\t2`)
+    .join("\n");
+  const firstReadDone = (daysAgo: number) =>
+    `2\ndone\n${Math.floor((FIRST_CARD_NOW - daysAgo * 86_400_000) / 1000)}\n`;
+  const PLAIN_ENTRY = "Cette session : 4,0 gCO₂ · 0,06 $";
+  const FIRST_CARD_CASES: Array<[string, Record<string, string>, string]> = [
+    [
+      "a new install is offered its first card, over the last 30 days",
+      { "/sessions-history.tsv": FIRST_CARD_DAYS, "/auto-setup": firstReadDone(2) },
+      `${PLAIN_ENTRY} · 📊 30 derniers jours : 84,0 kgCO₂ · /carbon-card`,
+    ],
+    [
+      "no first card once a card was made this month",
+      { "/sessions-history.tsv": FIRST_CARD_DAYS, "/auto-setup": firstReadDone(2), "/last-card-month": "2026-10\n" },
+      PLAIN_ENTRY,
+    ],
+    ["no first card for an earlier version's sentinel", { "/sessions-history.tsv": FIRST_CARD_DAYS, "/auto-setup": "1\n" }, PLAIN_ENTRY],
+    ["no first card while the first read runs", { "/sessions-history.tsv": FIRST_CARD_DAYS, "/auto-setup": "2\n" }, PLAIN_ENTRY],
+    ["no first card on the eleventh day", { "/sessions-history.tsv": FIRST_CARD_DAYS, "/auto-setup": firstReadDone(11) }, PLAIN_ENTRY],
+    [
+      "no first card under seven days of sessions",
+      { "/sessions-history.tsv": FIRST_CARD_DAYS.split("\n").slice(1).join("\n"), "/auto-setup": firstReadDone(2) },
+      PLAIN_ENTRY,
+    ],
+  ];
+  for (const [name, files, entry] of FIRST_CARD_CASES) {
+    test(name, async ($: any, on: any) => {
+      const { statuses } = world(on, { surfaces: ["desktop"], history: ONE_GRAM_HISTORY, now: FIRST_CARD_NOW, files });
+      engineSteps(on);
+      await startSession($);
+      await runTurn($, [ORDINARY], 38000);
+      expect(plain(statuses.at(-1))).toBe(entry);
+    });
+  }
+
   test("the status line's opt-out turns the card hint off", async ($: any, on: any) => {
     const now = new Date(2026, 9, 3, 9).getTime();
     const september = [1, 2, 3, 4, 5, 6, 7]
