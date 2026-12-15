@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-15
+
+### docs(methodology): the cache read factor has a measurement at agent context lengths
+
+METHODOLOGY.md's "Cache read energy" section said the only hit-versus-miss measurement stopped
+at 4,096 prefix tokens. A December 2026 paper (Sreenivasa, arXiv:2612.20495) measures cached
+histories of 16k to 240k tokens on an open model, one request at a time: a hit costs 0.10 of a
+fresh read at 128k, 0.07 at 192k and 0.06 at 240k, with 0-3% at prefill and the rest while the
+reply is written. The section gives the table, says the default 0.08 sits inside that range at
+the lengths Claude Code runs at and below it under 64k, and no longer presents the term as a
+prefill residual alone. It also records how OpenAI's December 2026 report shares GPU energy
+between requests (a cached token weighs nothing), the lower bound the section already named.
+A dated "What changed since (December 2026)" block lists what was read. The comment beside
+`cache_read_factor` in `data/factors.json` and the README's sentence on cache reads say the
+same. No factor, price or computed figure changes.
+
 ## 2026-12-14
 
 ### ci: a weekly badge with the footprint of this repository's own CI
