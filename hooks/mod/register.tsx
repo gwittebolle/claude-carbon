@@ -104,7 +104,6 @@ import {
   sessionLine,
   updateHint,
   cardHint,
-  recentCardHint,
   yearCardHint,
   showLabel,
   stripesAlt,
@@ -159,6 +158,7 @@ import {
   SETUP_NEEDED_FILE,
   AUTO_SETUP_FILE,
   autoSetupDoneAt,
+  firstCardOpen,
   autoSetupRunning,
   cardNudge,
   cardNudgeOpen,
@@ -232,6 +232,8 @@ const BLOCKS_KEY = "pane.blocks";
 const HINT_KEY = "pane.hinted";
 // The one-time word that the hook created the database by itself
 const AUTO_SETUP_KEY = "autosetup.announced";
+// A first read of the history still running after this long stopped half-way
+const STALE_SETUP_MS = 86_400_000;
 
 // The middle of the palette, for a walk with no colour to set its pace
 const NEUTRAL_CLASS = 3;
@@ -455,8 +457,20 @@ async function announceSetup(
     return "none";
   }
   if (typeof sentinel !== "string") return "none";
-  if (autoSetupRunning(sentinel)) return "waiting";
+  if (autoSetupRunning(sentinel)) {
+    // A read stopped half-way (a reboot, a kill) never writes its end: past a day the
+    // word is given up, and nothing waits for it any more
+    try {
+      const stat = await $.fs.stat(sentinelFile);
+      if (stat.mtimeMs > 0 && (await $.clock.now()) - stat.mtimeMs > STALE_SETUP_MS)
+        return "none";
+    } catch {
+      // No age to read: it keeps waiting
+    }
+    return "waiting";
+  }
   cardHintState.firstRead = autoSetupDoneAt(sentinel);
+  if ((await $.session.surfaces()).length === 0) return "waiting";
   let historyText: unknown;
   try {
     historyText = await $.fs.read(pane.historyFile);
@@ -464,20 +478,23 @@ async function announceSetup(
     return "waiting";
   }
   if (typeof historyText !== "string") return "waiting";
-  if ((await $.session.surfaces()).length === 0) return "waiting";
   const recent = await recentTotal($, historyText, pane.historyFile);
-  $.ui.toast(autoSetupText(lang, recent, panelOurs, car), { timeoutMs: 10000 });
+  // Marked before it is said: a store that then fails cannot repeat it
   await $.store.set(AUTO_SETUP_KEY, true);
   if (recent !== null && recent.sessions > 0 && recent.grams > 0 && panelOurs)
     await $.store.set(HINT_KEY, true);
+  $.ui.toast(autoSetupText(lang, recent, panelOurs, car), { timeoutMs: 10000 });
   return "said";
 }
 
 async function cardHintOf($: EngineInterface, lang: Lang): Promise<string | null> {
   if (cardHintState.stampFile === null || pane.historyFile === null) return null;
   const now = await $.clock.now();
-  // Outside the calendar's days, only a new install's first card can show
-  if (!cardNudgeOpen(now, cardHintState.untilDay) && cardHintState.firstRead === null)
+  // Outside the calendar's days, only a new install's first card can show, for ten days
+  if (
+    !cardNudgeOpen(now, cardHintState.untilDay) &&
+    !firstCardOpen(now, cardHintState.firstRead)
+  )
     return null;
   const today = new Date(now).toDateString();
   if (cardHintState.day !== today) {
@@ -515,9 +532,9 @@ async function cardHintOf($: EngineInterface, lang: Lang): Promise<string | null
     cardHintState.firstRead,
   );
   if (nudge === null) return null;
-  if ("year" in nudge) return yearCardHint(nudge.year, nudge.grams, lang);
-  if ("days" in nudge) return recentCardHint(nudge.days, nudge.grams, lang);
-  return cardHint(nudge.month, nudge.grams, lang);
+  return "year" in nudge
+    ? yearCardHint(nudge.year, nudge.grams, lang)
+    : cardHint(nudge.month, nudge.grams, lang);
 }
 
 async function loadPaneHistory($: EngineInterface) {

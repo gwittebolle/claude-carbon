@@ -65,7 +65,9 @@ type World = {
   // What the prompt box holds
   draft?: string;
   // The surfaces the session draws on: the desktop app unless a test says a terminal
-  surfaces?: string[];
+  surfaces?: string[] | (() => string[]);
+  // The sentinel's age in ms, as $.fs.stat reads it (none: stat is refused)
+  autoSetupAgeMs?: number;
 };
 
 const PANE = {
@@ -181,7 +183,15 @@ function world(on: any, options: World = {}) {
     return { deny: "not expected" };
   });
   on("settings.read", () => ({ value: {} }));
-  on("session.surfaces", () => ({ value: options.surfaces ?? ["desktop"] }));
+  on("session.surfaces", () => ({
+    value:
+      typeof options.surfaces === "function" ? options.surfaces() : (options.surfaces ?? ["desktop"]),
+  }));
+  on("fs.stat", ($: any, e: any) =>
+    String(e.path).endsWith("/claude-carbon/auto-setup") && options.autoSetupAgeMs !== undefined
+      ? { value: { kind: "file", size: 2, mtimeMs: NOW - options.autoSetupAgeMs, isSymlink: false } }
+      : { deny: "not found" },
+  );
   // The engine's own band: an empty Box, nothing of its own above the prompt
   on("ui.render", { component: "AbovePrompt" }, ($: any, e: any) => {
     const { Box } = $.ui.resolve(e);
@@ -1002,6 +1012,42 @@ describe("the /carbon-panel pane", () => {
     const { store } = world(on, { hinted: false, autoSetup: true, commandTaken: true });
     await startSession($);
     expect(store.get("pane.hinted")).toBeUndefined();
+  });
+
+  test("the welcome and the 30 days never come at the same answer", async ($: any, on: any) => {
+    // Nothing draws at the session start: the welcome waits for the first answer
+    let drawn: string[] = [];
+    const { toasts } = world(on, {
+      welcomed: false,
+      hinted: false,
+      autoSetup: "2\ndone\n1791806400\n",
+      surfaces: () => drawn,
+    });
+    await startSession($);
+    expect(toasts).toEqual([]);
+    drawn = ["desktop"];
+    await $.turn.start({ text: "go", turnId: "turn-1" });
+    await $.turn.complete({ answer: "ok", durationMs: 10, isAborted: false, turnId: "turn-1", reason: "answer" });
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual(["Le CO₂ s'affiche maintenant pour chaque réponse."]);
+    await $.turn.start({ text: "go", turnId: "turn-2" });
+    await $.turn.complete({ answer: "ok", durationMs: 10, isAborted: false, turnId: "turn-2", reason: "answer" });
+    expect(toasts).toHaveLength(2);
+    expect(toasts[1]).toContain("30 derniers jours");
+  });
+
+  test("a first read stopped half-way is given up after a day: the pane's hint comes instead", async ($: any, on: any) => {
+    const { store, toasts } = world(on, { hinted: false, autoSetup: "2\n", autoSetupAgeMs: 2 * DAY });
+    await startSession($);
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
+      "Tapez /carbon-panel pour voir votre molécule et l'historique de vos sessions.",
+    ]);
+    expect(store.get("autosetup.announced")).toBeUndefined();
+  });
+
+  test("a first read running for an hour is still waited for", async ($: any, on: any) => {
+    const { toasts } = world(on, { hinted: false, autoSetup: "2\n", autoSetupAgeMs: 3_600_000 });
+    await startSession($);
+    expect(toasts).toEqual([]);
   });
 
   test("a first session: the welcome at its start, the 30 days once an answer has ended", async ($: any, on: any) => {

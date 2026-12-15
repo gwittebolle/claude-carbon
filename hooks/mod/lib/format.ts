@@ -194,13 +194,6 @@ export function yearCardHint(year: number, grams: number, lang: Lang): string {
   return `📊 ${year}${lang === "fr" ? `${NBSP}:` : ":"} ${formatGrams(grams, lang)} · /carbon-card`;
 }
 
-// A new install's: the last 30 days its first read found
-export function recentCardHint(days: number, grams: number, lang: Lang): string {
-  return lang === "fr"
-    ? `📊 ${days} derniers jours${NBSP}: ${formatGrams(grams, lang)} · /carbon-card`
-    : `📊 Last ${days} days: ${formatGrams(grams, lang)} · /carbon-card`;
-}
-
 export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string };
 
 const WEEKDAYS_FR = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];

@@ -104,7 +104,6 @@ import {
   updateText,
   updateHint,
   cardHint,
-  recentCardHint,
   yearCardHint,
   formatTokens,
   formatWh,
@@ -171,6 +170,7 @@ import {
   parseSetupNeeded,
   autoSetupDoneAt,
   cardNudge,
+  firstCardOpen,
   cardNudgeOpen,
   cardYear,
   hoursPathOf,
@@ -1004,20 +1004,22 @@ check(
   check("card nudge: after the 10th", cardNudge(september, new Date(2026, 9, 11, 9).getTime(), null), null);
   check("card nudge: on the 10th", cardNudge(september, new Date(2026, 9, 10, 23).getTime(), null)?.month, 8);
   // A new install's first card: outside the calendar's days, for ten days from the end of
-  // the hook's first read, over the last 30 days, under the same seven days of CO2
+  // the hook's first read, the year so far (what the card covers), under seven days of CO2
   {
     const oct12 = new Date(2026, 9, 12, 9).getTime();
     const early = [1, 2, 3, 4, 5, 6, 7].map((d) => ({ ...day(d, 1000), at: new Date(2026, 9, d, 12).getTime() }));
     const read = (daysAgo) => oct12 - daysAgo * 86_400_000;
-    check("first card: the last 30 days", JSON.stringify(cardNudge(early, oct12, null, 10, read(2))), '{"days":30,"grams":7000}');
+    check("first card: the year so far", JSON.stringify(cardNudge([...early, { ...day(1, 500), at: new Date(2026, 1, 3, 12).getTime() }], oct12, null, 10, read(2))), '{"year":2026,"grams":7500}');
+    check("first card: last year left out", cardNudge([...early, { ...day(1, 500), at: new Date(2025, 11, 30, 12).getTime() }], oct12, null, 10, read(2))?.grams, 7000);
     check("first card: none without the end of a first read", cardNudge(early, oct12, null, 10, null), null);
     check("first card: none after ten days", cardNudge(early, oct12, null, 10, read(11)), null);
-    check("first card: on the tenth day", cardNudge(early, oct12, null, 10, read(10))?.days, 30);
+    check("first card: on the tenth day", cardNudge(early, oct12, null, 10, read(10))?.year, 2026);
+    check("first card: none for a read in the future", cardNudge(early, oct12, null, 10, read(-1)), null);
     check("first card: a card made this month", cardNudge(early, oct12, "2026-10", 10, read(2)), null);
     check("first card: six days are not enough", cardNudge(early.slice(1), oct12, null, 10, read(2)), null);
-    check("first card: sessions older than 30 days left out", cardNudge([...early, { ...day(1, 500), at: new Date(2026, 8, 1, 12).getTime() }], oct12, null, 10, read(2))?.grams, 7000);
     check("first card: the opt-out by number", cardNudge(early, oct12, null, 0, read(2)), null);
     check("first card: the calendar's hint comes first", JSON.stringify(cardNudge(september, october3, null, 10, october3 - 86_400_000)), '{"month":8,"grams":7000}');
+    check("first card: open for ten days", [firstCardOpen(oct12, read(2)), firstCardOpen(oct12, read(11)), firstCardOpen(oct12, null), firstCardOpen(oct12, read(-1))].join(), "true,false,false,false");
     check("sentinel: when the first read ended", autoSetupDoneAt("2\ndone\n1791806400\n"), 1791806400000);
     check("sentinel: an earlier one says nothing", [autoSetupDoneAt("1\n"), autoSetupDoneAt("2\n"), autoSetupDoneAt("2\ndone\n"), autoSetupDoneAt("2\ndone\nsoon\n")].join(), ",,,");
   }
@@ -1267,7 +1269,7 @@ for (const lang of ["fr", "en"]) {
   // The tab title is the plugin's name on purpose (asked for), so it is checked apart
   pane.push(commandDescription(lang), paneHint(lang), paneUnplaced(lang));
   pane.push(currentLine(52, 140, lang), currentLine(800, 140, lang), currentLine(52, null, lang));
-  pane.push(colorNote(4, lang), noHistoryText(lang), noHistoryText(lang, ["jq", "sqlite3"]), autoSetupText(lang), autoSetupText(lang, { grams: 41200, sessions: 212 }), autoSetupText(lang, { grams: 41200, sessions: 212 }, false), autoSetupText(lang, { grams: 41200, sessions: 212 }, true, { divisor: 142, label: lang === "fr" ? "km en voiture" : "km driven by car" }), recentCardHint(30, 41200, lang), emptyRangeText(lang));
+  pane.push(colorNote(4, lang), noHistoryText(lang), noHistoryText(lang, ["jq", "sqlite3"]), autoSetupText(lang), autoSetupText(lang, { grams: 41200, sessions: 212 }), autoSetupText(lang, { grams: 41200, sessions: 212 }, false), autoSetupText(lang, { grams: 41200, sessions: 212 }, true, { divisor: 142, label: lang === "fr" ? "km en voiture" : "km driven by car" }), emptyRangeText(lang));
   pane.push(mascotAlt(lang), stripesAlt(lang));
   pane.push(cardButtonLabel(2026, lang), cardDraftBusy(lang), cardReadyText(lang), cardFillFailed(lang));
   pane.push(compareText(120, 100, "30d", lang), compareText(80, 100, "1y", lang), costText(12.3, lang), showLabel(lang));

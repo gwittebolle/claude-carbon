@@ -791,7 +791,8 @@ describe("desktop", () => {
     );
   });
 
-  // A new install's first card. The 12th of October: the calendar's own hint is closed.
+  // A new install's first card, the year so far. The 12th of October: the calendar's own
+  // hint is closed.
   const FIRST_CARD_NOW = new Date(2026, 9, 12, 9).getTime();
   const FIRST_CARD_DAYS = [1, 2, 3, 4, 5, 6, 7]
     .map((d) => `s${d}\t${new Date(2026, 9, d, 12).getTime() / 1000}\t12000\t2`)
@@ -801,9 +802,9 @@ describe("desktop", () => {
   const PLAIN_ENTRY = "Cette session : 4,0 gCO₂ · 0,06 $";
   const FIRST_CARD_CASES: Array<[string, Record<string, string>, string]> = [
     [
-      "a new install is offered its first card, over the last 30 days",
+      "a new install is offered its first card, with the year so far",
       { "/sessions-history.tsv": FIRST_CARD_DAYS, "/auto-setup": firstReadDone(2) },
-      `${PLAIN_ENTRY} · 📊 30 derniers jours : 84,0 kgCO₂ · /carbon-card`,
+      `${PLAIN_ENTRY} · 📊 2026 : 84,0 kgCO₂ · /carbon-card`,
     ],
     [
       "no first card once a card was made this month",

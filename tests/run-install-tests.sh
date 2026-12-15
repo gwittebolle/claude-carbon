@@ -536,12 +536,13 @@ FAKEDATE
   check "nudge, November: past the 10th it is gone" "" "$(nudge_line)"
 
   # A new install's first card: past the 10th, for ten days from the end of the hook's
-  # first read of the history (the third line of its sentinel), over the last 30 days.
-  # The same seven November days; December's first day is still to come.
+  # first read of the history (the third line of its sentinel), with the year so far, as
+  # the card covers it. The same seven November days (2026) and the 50000 g of December's
+  # first day, in the database since nudge_db; the excluded row stays out.
   REAL_NOW="$("$REAL_DATE" +%s)"
   printf '2\ndone\n%s\n' "$((REAL_NOW - 2 * 86400))" > "${CFG}/claude-carbon/auto-setup"
-  check "first card: the last 30 days, past the 10th" "📊 Last 30 days: 10.5kgCO₂ · /carbon-card" "$(nudge_line)"
-  check "first card: cached under its own period" "2026-11-20/30d 10500" "$(cat "${CFG}/claude-carbon/last-month-total" 2>/dev/null)"
+  check "first card: the year so far, past the 10th" "📊 2026: 60.5kgCO₂ · /carbon-card" "$(nudge_line)"
+  check "first card: cached as the year's figure" "2026-11-20/2026 60500" "$(cat "${CFG}/claude-carbon/last-month-total" 2>/dev/null)"
   check "first card: the opt-out by number silences it" "" "$(CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY=0 nudge_line)"
   check "first card: and the opt-out by name" "" "$(CLAUDE_CARBON_NO_CARD_NUDGE=1 nudge_line)"
   echo "2026-11" > "${CFG}/claude-carbon/last-card-month"
@@ -554,7 +555,11 @@ FAKEDATE
   printf '1\n' > "${CFG}/claude-carbon/auto-setup"
   check "first card: not for an earlier version's sentinel" "" "$(nudge_line)"
   printf '2\r\ndone\r\n%s\r\n' "$((REAL_NOW - 86400))" > "${CFG}/claude-carbon/auto-setup"
-  check "first card: a sentinel with CRLF reads the same" "📊 Last 30 days: 10.5kgCO₂ · /carbon-card" "$(nudge_line)"
+  check "first card: a sentinel with CRLF reads the same" "📊 2026: 60.5kgCO₂ · /carbon-card" "$(nudge_line)"
+  printf '2\ndone\n0%s\n' "$((REAL_NOW - 86400))" > "${CFG}/claude-carbon/auto-setup"
+  check "first card: a leading zero does not stop the status line" "📊 2026: 60.5kgCO₂ · /carbon-card" "$(nudge_line)"
+  rm -f "${CFG}/claude-carbon/auto-setup"
+  check "first card: no sentinel, nothing on stderr" "" "$(echo '{}' | PATH="${FAKE_DATE_DIR}:$PATH" FAKE_YM="$FAKE_YM" FAKE_D="$FAKE_D" CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="${CFG}/claude-carbon/carbon.db" CLAUDE_CARBON_NO_UPDATE_NOTIFIER=1 CLAUDE_CARBON_NO_DRIFT_CHECK=1 bash "$SL_SCRIPT" 2>&1 >/dev/null)"
   FAKE_D="05"
   check "first card: on the calendar's own days the closed month decides (October: nothing)" "" "$(nudge_line)"
   rm -f "${CFG}/claude-carbon/auto-setup"

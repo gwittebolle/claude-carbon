@@ -13,11 +13,12 @@ driven by car. /carbon-panel shows them. Nothing is sent anywhere." Since it nam
 `/carbon-panel`, the pane's separate one-time hint is not shown after it.
 
 For ten days from the end of that first read, outside the first ten days of a month and
-December, the status line and the mod's entry end with `📊 Last 30 days: 41.2kgCO₂ ·
-/carbon-card`. It needs CO2 on seven days, follows `CLAUDE_CARBON_NO_CARD_NUDGE` and
-`CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY`, and a card made in the month clears it. The
-SessionStart hook writes the time the first read ended as a third line of its `auto-setup`
-sentinel. No factor, price or stored figure changes.
+December, the status line and the mod's entry end with the year so far, which is what the
+card covers: `📊 2026: 41.2kgCO₂ · /carbon-card`. It needs CO2 on seven days, follows
+`CLAUDE_CARBON_NO_CARD_NUDGE` and `CLAUDE_CARBON_CARD_NUDGE_UNTIL_DAY`, and a card made in the
+month clears it. The SessionStart hook writes the time the first read ended as a third line
+of its `auto-setup` sentinel; a read still unfinished after a day is given up, and the pane's
+own hint comes instead. No factor, price or stored figure changes.
 
 ### docs: the README opens on the install
 
