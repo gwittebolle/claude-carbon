@@ -157,6 +157,7 @@ import {
   parseSetupNeeded,
   SETUP_NEEDED_FILE,
   AUTO_SETUP_FILE,
+  autoSetupRunning,
   cardNudge,
   cardNudgeOpen,
   cardYear,
@@ -402,6 +403,31 @@ const cardHintState: {
   day: string;
   rows: ReturnType<typeof parseHistory>;
 } = { stampFile: null, untilDay: CARD_NUDGE_UNTIL_DAY, day: "", rows: [] };
+
+// The last 30 days of a history file, as the pane sums them on its 30-day view: the CO2
+// where it was emitted when the sessions are dated by the hour, each session counted
+// once, where it began. Null when nothing can be read from it.
+async function recentTotal(
+  $: EngineInterface,
+  historyText: string,
+  historyFile: string,
+): Promise<{ grams: number; sessions: number } | null> {
+  try {
+    const rows = parseHistory(historyText);
+    let hours = new Map<string, HourRow[]>();
+    try {
+      const hoursText = await $.fs.read(hoursPathOf(historyFile));
+      if (typeof hoursText === "string") hours = parseHours(hoursText);
+    } catch {
+      hours = new Map();
+    }
+    const slices = slicesOf(rows, hours);
+    const total = periodTotal(rows, windowOf({ range: "30d" }, slices, await $.clock.now()), slices);
+    return { grams: total.grams, sessions: total.sessions };
+  } catch {
+    return null;
+  }
+}
 
 async function cardHintOf($: EngineInterface, lang: Lang): Promise<string | null> {
   if (cardHintState.stampFile === null || pane.historyFile === null) return null;
@@ -827,12 +853,14 @@ export const register: Register = (on, options) => {
     // Last: a taken name throws, and nothing above depends on it. Someone welcomed
     // before the pane existed then hears of /carbon-panel once, if it is ours; a welcome
     // shown in this very session waits for the next one: one toast at a time.
+    let panelOurs = false;
     try {
       await $.command.register({
         name: COMMAND,
         description: commandDescription(lang),
         immediate: true,
       });
+      panelOurs = true;
       if (history.welcomed && e.isInteractive) {
         const hinted = (await $.store.get(HINT_KEY)) === true;
         const surfaces = await $.session.surfaces();
@@ -857,14 +885,17 @@ export const register: Register = (on, options) => {
         pane.historyFile !== null
       ) {
         const announced = (await $.store.get(AUTO_SETUP_KEY)) === true;
-        if (
-          !announced &&
-          typeof (await $.fs.read(autoSetupFile)) === "string" &&
-          typeof (await $.fs.read(pane.historyFile)) === "string"
-        ) {
-          const surfaces = await $.session.surfaces();
-          if (surfaces.length > 0) {
-            $.ui.toast(autoSetupText(lang), { timeoutMs: 10000 });
+        // The sentinel first: without it nothing else is read. While the hook's first
+        // read of the history still runs, the total would be partial: said at a later
+        // session start.
+        const sentinel = announced ? null : await $.fs.read(autoSetupFile);
+        if (typeof sentinel === "string" && !autoSetupRunning(sentinel)) {
+          const historyText = await $.fs.read(pane.historyFile);
+          const surfaces =
+            typeof historyText === "string" ? await $.session.surfaces() : [];
+          if (typeof historyText === "string" && surfaces.length > 0) {
+            const recent = await recentTotal($, historyText, pane.historyFile);
+            $.ui.toast(autoSetupText(lang, recent, panelOurs), { timeoutMs: 10000 });
             await $.store.set(AUTO_SETUP_KEY, true);
           }
         }

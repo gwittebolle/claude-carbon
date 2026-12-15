@@ -326,8 +326,21 @@ export function noHistoryText(lang: Lang, missing: string[] | null = null): stri
     : "No history yet (see the README).";
 }
 
-// Shown once, to someone whose database the SessionStart hook created by itself
-export function autoSetupText(lang: Lang): string {
+// Shown once, to someone whose database the SessionStart hook created by itself. With
+// the last 30 days it found, when there are any: the figure the pane opens on, and the
+// pane's command when it is this plugin's.
+export function autoSetupText(
+  lang: Lang,
+  recent: { grams: number; sessions: number } | null = null,
+  panel: boolean = true,
+): string {
+  if (recent !== null && recent.sessions > 0 && recent.grams > 0) {
+    const total = `${formatGrams(recent.grams, lang)} ${lang === "fr" ? "en" : "in"} ${sessionsCount(recent.sessions, lang)}`;
+    if (lang === "fr") {
+      return `Vos 30 derniers jours sur cette machine${NBSP}: ${total}.${panel ? " /carbon-panel les détaille." : ""} Rien n'est envoyé.`;
+    }
+    return `Your last 30 days on this machine: ${total}.${panel ? " /carbon-panel shows them." : ""} Nothing is sent anywhere.`;
+  }
   return lang === "fr"
     ? "Vos sessions sont maintenant enregistrées sur cette machine, y compris celles déjà sur le disque. Rien n'est envoyé."
     : "Your sessions are now recorded on this machine, including those already on disk. Nothing is sent anywhere.";

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # pr-hook.sh: PostToolUse hook on the Bash calls that open a pull request or push a
-# branch (`gh pr create`, `git push`). It acts only in a repository whose shared
-# .claude/settings.json asks for the PR report ("env": {"CLAUDE_CARBON_PR": "1"}):
+# branch (`gh pr create`, `git push`). In a repository that does not ask for the PR report
+# it says one thing, once per machine: on the first `gh pr create`, a line shown to the
+# user names /carbon-pr. Otherwise it acts only in a repository whose shared
+# .claude/settings.json asks for the report ("env": {"CLAUDE_CARBON_PR": "1"}):
 #  - this developer said yes for the repository: a marker is left, and the Stop hook posts
 #    or updates the comment once the answer's tokens are recorded (pr-flush.sh);
 #  - they said never, or were asked before: nothing;
@@ -46,7 +48,6 @@ CWD="$(cc_path "$CWD")"
 [ -n "$CWD" ] && [ -d "$CWD" ] || exit 0
 TOPLEVEL="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [ -n "$TOPLEVEL" ] || exit 0
-cc_pr_asked_for "$TOPLEVEL" || exit 0
 
 # The answers live outside the repository, or nothing happens (see cc_pr_data_dir)
 DATA_DIR="$(cc_pr_data_dir "$TOPLEVEL")"
@@ -54,6 +55,23 @@ DATA_DIR="$(cc_pr_data_dir "$TOPLEVEL")"
 DB_PATH="$(cc_path "${CLAUDE_CARBON_DB:-${DATA_DIR}/carbon.db}")"
 # No database, no figure to post
 [ -f "$DB_PATH" ] || exit 0
+
+if ! cc_pr_asked_for "$TOPLEVEL"; then
+  # A repository that does not ask: the first pull request Claude opens from this machine
+  # gets one line about /carbon-pr, once. systemMessage is shown to the user and is not
+  # given to Claude. Someone who was already asked the report's question in a repository
+  # (pr-consent.tsv is there) has heard of the command.
+  [ "$KIND" = "create" ] || exit 0
+  # `gh pr create --help` opens nothing
+  case "$COMMAND" in *"--help"*) exit 0 ;; esac
+  [ -e "${DATA_DIR}/pr-hinted" ] && exit 0
+  [ -f "${DATA_DIR}/pr-consent.tsv" ] && exit 0
+  # In braces: a folder that is missing or read-only (the database kept elsewhere) fails
+  # the redirection itself, which would print on stderr at every pull request
+  { : >"${DATA_DIR}/pr-hinted"; } 2>/dev/null || exit 0
+  jq -cn '{systemMessage: "claude-carbon: /carbon-pr posts this pull request\u0027s footprint as a comment."}' 2>/dev/null
+  exit 0
+fi
 
 KEY="$(cc_repo_key "$TOPLEVEL")"
 [ -n "$KEY" ] || exit 0

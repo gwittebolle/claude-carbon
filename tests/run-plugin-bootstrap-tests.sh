@@ -77,6 +77,10 @@ check "first start: nothing printed" "$OUT" ""
 wait_rows "${CFG}/claude-carbon/carbon.db"
 check "first start: the past session is recorded" "$(rows "${CFG}/claude-carbon/carbon.db")" "1"
 check "first start: sentinel written" "$([ -f "${CFG}/claude-carbon/auto-setup" ] && echo yes)" "yes"
+i=0
+while ! grep -q '^done$' "${CFG}/claude-carbon/auto-setup" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+check "first start: the sentinel says when the first read ended" "$(tr '\n' ' ' <"${CFG}/claude-carbon/auto-setup")" "2 done "
+check "first start: the history the mod reads is written by then" "$(wc -l <"${CFG}/claude-carbon/sessions-history.tsv" 2>/dev/null | tr -d ' ')" "1"
 check "first start: no dependency marker" "$([ -f "${CFG}/claude-carbon/setup-needed" ] && echo yes)" ""
 
 # The Stop hook then records live
@@ -160,7 +164,7 @@ i=0
 while [ ! -s "${TMPROOT}/launches7" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 sleep 1
 check "concurrent starts: one backfill launched" "$(wc -l <"${TMPROOT}/launches7" | tr -d ' ')" "1"
-check "sentinel holds a mark" "$(cat "${CFG}/claude-carbon/auto-setup")" "1"
+check "sentinel holds a mark" "$(head -n 1 "${CFG}/claude-carbon/auto-setup")" "2"
 
 # ------------------------------------------------ 8. the plugin's status line
 # Claude Code ignores a plugin's statusLine: the hook, run as the plugin (CLAUDE_PLUGIN_ROOT

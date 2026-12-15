@@ -67,7 +67,8 @@ check() {
 # add a line below with a new version, set CC_USAGE_CACHE_VERSION to it, never edit a line.
 HISTORY="1:2091254546
 2:186290264
-3:158263286"
+3:158263286
+4:3447129634"
 FINGERPRINT="$( { printf '%s' "$CC_JQ_FILE_USAGE" "$CC_AWK_USAGE_ENTRIES" "$CC_AWK_USAGE_CACHE"
                   awk '/^cc_usage_read\(\) \{/,/^}/ { print } /^cc_redo_neighbours\(\) \{/,/^}/ { print }' "${REPO_DIR}/scripts/portable-lib.sh"
                 } | tr -d '\r' | cksum | awk '{ print $1 }')"

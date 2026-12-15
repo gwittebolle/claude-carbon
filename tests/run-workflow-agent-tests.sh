@@ -138,7 +138,7 @@ old_writer() {
 S3="11111111-aaaa-bbbb-cccc-000000000003"
 make_session "$S3" no
 payload "$S3" | CLAUDE_CONFIG_DIR="$CFG" bash "$PERSIST"
-check "stop hook: the row is stamped" "2" "$(q "SELECT agents_collected FROM sessions WHERE session_id='${S3}';")"
+check "stop hook: the row is stamped" "3" "$(q "SELECT agents_collected FROM sessions WHERE session_id='${S3}';")"
 add_workflow "$S3"
 old_writer "$S3" 1000 100
 check "repair: the row before" "$WITHOUT|0" "$(tokens "$S3")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S3}';")"
@@ -149,7 +149,7 @@ check "repair: CO2 re-derived" "$CO2_WITH" "$(q "SELECT printf('%.4f', co2_grams
 check "repair: child rows match the row" "11000" "$(q "SELECT SUM(input_tokens) FROM session_models WHERE session_id='${S3}';")"
 case "$OUT" in *"Counted the workflow agents of 1 session(s)"*) check "repair: said once" "yes" "yes" ;; *) check "repair: said once" "yes" "$OUT" ;; esac
 check "repair: start and source kept" "$BEFORE_START" "$(q "SELECT started_at||'|'||source FROM sessions WHERE session_id='${S3}';")"
-check "repair: the row is stamped" "2" "$(q "SELECT agents_collected FROM sessions WHERE session_id='${S3}';")"
+check "repair: the row is stamped" "3" "$(q "SELECT agents_collected FROM sessions WHERE session_id='${S3}';")"
 OUT="$(CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" 2>&1)"
 case "$OUT" in *"Counted the workflow agents"*) check "repair: nothing on the next rescan" "no" "yes" ;; *) check "repair: nothing on the next rescan" "no" "no" ;; esac
 check "repair: unchanged on the next rescan" "$WITH" "$(tokens "$S3")"
@@ -244,7 +244,7 @@ check "frozen v2 row: still frozen" "2" "$(q "SELECT frozen FROM sessions WHERE 
 old_writer "$S3" 1000 100
 check "older Stop hook: the row undone" "$WITHOUT" "$(tokens "$S3")"
 OUT="$(CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" 2>&1)"
-check "older Stop hook: repaired by the next rescan" "$WITH|2" "$(tokens "$S3")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S3}';")"
+check "older Stop hook: repaired by the next rescan" "$WITH|3" "$(tokens "$S3")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S3}';")"
 check "older Stop hook: said" "yes" "$(has "Counted the workflow agents of 1 session(s)" "$OUT")"
 
 # ---------------------------------------------------------------- 6. a write that fails
@@ -263,7 +263,7 @@ check "failed write: counted as an error, not as repaired" "no|no" \
   "$(has "Counted the workflow agents" "$OUT")|$(has " 0 errors" "$OUT")"
 q "DROP TRIGGER cc_test_fail;"
 CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
-check "failed write: retried by the next rescan" "$WITH|2" "$(tokens "$S6")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S6}';")"
+check "failed write: retried by the next rescan" "$WITH|3" "$(tokens "$S6")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S6}';")"
 # The Stop hook's write fails the same way: no child rows without their row
 S61="11111111-aaaa-bbbb-cccc-000000000061"
 make_session "$S61" no
@@ -344,7 +344,7 @@ set -o pipefail
 EOF
 chmod +x "${CRLF}/sqlite3"
 OUT="$(PATH="${CRLF}:$PATH" CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" 2>&1)"
-check "CRLF: the new session added, the old row repaired" "$WITH|$WITH|2" "$(tokens "$S9")|$(tokens "$S10")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S10}';")"
+check "CRLF: the new session added, the old row repaired" "$WITH|$WITH|3" "$(tokens "$S9")|$(tokens "$S10")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S10}';")"
 check "CRLF: counted, no error" "yes|yes|yes" \
   "$(has "1 sessions added" "$OUT")|$(has "Counted the workflow agents of 1 session(s)" "$OUT")|$(has " 0 errors" "$OUT")"
 
@@ -418,7 +418,7 @@ race_shim "${TMPROOT}/race-jq" jq "*--slurpfile*"
 PATH="${TMPROOT}/race-jq:$PATH" CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
 check "mid-rescan turn: the parse does not overwrite it" "6000|0|300|0" "$(tokens "$S12")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S12}';")"
 CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
-check "mid-rescan turn: the next rescan has both" "$MORE|2" "$(tokens "$S12")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S12}';")"
+check "mid-rescan turn: the next rescan has both" "$MORE|3" "$(tokens "$S12")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S12}';")"
 # The split pass: a row with no child rows, the turn recorded just before its transaction
 rm -f "${TMPROOT}/race-done"
 S13="11111111-aaaa-bbbb-cccc-000000000013"
@@ -430,7 +430,7 @@ race_shim "${TMPROOT}/race-sql" sqlite3 "*BEGIN\ IMMEDIATE*output_context_sum\ =
 PATH="${TMPROOT}/race-sql:$PATH" CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
 check "split race: the row keeps its own child rows" "6000|0|300|6000|0|300|0" "$(tokens "$S13")|$(children "$S13")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S13}';")"
 CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
-check "split race: the next rescan has both" "$MORE|$MORE|2" "$(tokens "$S13")|$(children "$S13")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S13}';")"
+check "split race: the next rescan has both" "$MORE|$MORE|3" "$(tokens "$S13")|$(children "$S13")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S13}';")"
 
 # ---------------------------------------------------------------- 12. parsed once
 # An agent's last line, without usage, written 2 minutes after the stamped row ended
@@ -451,7 +451,7 @@ PATH="${SHIM}:$PATH" CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACK
 check "parsed once: this rescan reads both" "2" "$(wc -l < "${TMPROOT}/jq-calls" | tr -d ' ')"
 : > "${TMPROOT}/jq-calls"
 PATH="${SHIM}:$PATH" CLAUDE_CONFIG_DIR="$CFG" CLAUDE_CARBON_DB="$DB" bash "$BACKFILL" >/dev/null 2>&1
-check "parsed once: not the next" "0|$WITH|2" "$(wc -l < "${TMPROOT}/jq-calls" | tr -d ' ')|$(tokens "$S14")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S15}';")"
+check "parsed once: not the next" "0|$WITH|3" "$(wc -l < "${TMPROOT}/jq-calls" | tr -d ' ')|$(tokens "$S14")|$(q "SELECT agents_collected FROM sessions WHERE session_id='${S15}';")"
 
 # ---------------------------------------------------------------- 13. CRLF from jq
 # jq.exe ends every line in CRLF, and MSYS bash drops only the last line's CR in a command
