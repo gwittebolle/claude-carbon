@@ -2,6 +2,16 @@
 
 ## 2026-12-15
 
+### docs: the README opens on the install
+
+The install came after the introduction, the demo and the list of features. It now sits right
+under the banner, as two numbered steps (the line to type in Claude Code, then a restart)
+followed by what shows afterwards; the demo and "What claude-carbon does" come next. The
+text also says what Claude Code 2.1.339 and later does with that line: it installs the plugin
+at once, where an earlier version asks to confirm the marketplace and the scope. The list of
+features no longer names the README badge. Nothing else moves, and no factor, price or
+computed figure changes.
+
 ### feat(card): the card says where it comes from at the size of a feed
 
 On a `/carbon-card` PNG shown 400 px wide, as a feed shows it, the tool's name was 7 px high
