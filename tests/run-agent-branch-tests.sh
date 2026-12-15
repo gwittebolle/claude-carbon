@@ -647,14 +647,15 @@ INSERT INTO session_models VALUES
 GOLDEN='<!-- claude-carbon-dev-report -->
 **Claude Code carbon report** · developing this PR
 
-| CO2e | Cost* | Tokens (in + cache write + out) | Cache reads | Sessions |
-|---|---|---|---|---|
-| **223 g** | $4.60 | 195k | 2.3M | 2 |
-
+**223 g CO2e** · $4.60* · 2 sessions<br>
 ≈ 1.1 km driven by car (200 g/km, world avg)
 
 <details>
-<summary>Token detail per model</summary>
+<summary>Tokens and detail per model</summary>
+
+| CO2e | Cost* | Tokens (in + cache write + out) | Cache reads | Sessions |
+|---|---|---|---|---|
+| **223 g** | $4.60 | 195k | 2.3M | 2 |
 
 | Model | Sessions | Uncached input | Cache write | Cache read | Output | CO2e | Cost |
 |---|---|---|---|---|---|---|---|
@@ -666,7 +667,7 @@ GOLDEN='<!-- claude-carbon-dev-report -->
 
 <sub>*API list price of the equivalent usage; a subscription bills its flat fee instead.</sub>
 
-<sub>Local Claude Code sessions on `feat/g` · <a href="https://github.com/gwittebolle/claude-carbon"><img src="https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/docs/molecule-pr.png" height="16" alt="claude-carbon"></a> Estimated by [claude-carbon](https://github.com/gwittebolle/claude-carbon) · [methodology](https://github.com/gwittebolle/claude-carbon/blob/main/METHODOLOGY.md) · [turn off](https://github.com/gwittebolle/claude-carbon#pr-dev-footprint-carbon-pr) · team view · [tokenclimate.com](https://tokenclimate.com/en?ref=carbon-pr)</sub>'
+<sub>Local Claude Code sessions on `feat/g` · <a href="https://github.com/gwittebolle/claude-carbon"><img src="https://raw.githubusercontent.com/gwittebolle/claude-carbon/main/docs/molecule-pr.png" height="16" alt="claude-carbon"></a> Estimated by [claude-carbon](https://github.com/gwittebolle/claude-carbon) · [measure yours](https://github.com/gwittebolle/claude-carbon#install) · [methodology](https://github.com/gwittebolle/claude-carbon/blob/main/METHODOLOGY.md) · [turn off](https://github.com/gwittebolle/claude-carbon#pr-dev-footprint-carbon-pr) · team view · [tokenclimate.com](https://tokenclimate.com/en?ref=carbon-pr)</sub>'
 g_report() { (cd "$G_DIR" && CLAUDE_CARBON_DB="${1:-$G_DB}" CLAUDE_CARBON_LOCALE=world bash "$PR_SCRIPT" --dry-run 2>/dev/null); }
 # A database the report cannot migrate (read-only): no agent_usage table, the same comment
 cp "$G_DB" "${TMPROOT}/golden-ro.db"
