@@ -646,14 +646,16 @@ cc_system_locale() {
 # rows, each token column, co2_grams and cost_usd of `sessions` equal the sum over
 # them. Sessions recorded before the table existed have no child rows.
 #
-# sessions.agents_collected says which transcripts the version that last wrote the row
-# read: CC_AGENTS_COLLECTED (2) for the main transcript, its subagents and the agents its
-# workflows started; 0 (the default) for a version that did not say, up to 1.15.3, which
-# may have missed the workflow agents. Every writer lists its columns, so an older Stop
-# hook still running in a session opened before an update resets it to 0 when it
+# sessions.agents_collected says what the version that last wrote the row read:
+# CC_AGENTS_COLLECTED (3) for the main transcript, its subagents, the agents its workflows
+# started, and in each of them the advisor's tokens (usage.iterations[], see
+# CC_JQ_FILE_USAGE); 2 for the same transcripts without the advisor's tokens, 1.16.0 to
+# 1.25.0; 0 (the default) for a version that did not say, up to 1.15.3, which may have
+# missed the workflow agents. Every writer lists its columns, so an older Stop hook still
+# running in a session opened before an update leaves its own value (0, or 2) when it
 # rewrites the row, and backfill.sh then knows to look at that row again.
 # shellcheck disable=SC2034 # read by the scripts that source this file
-CC_AGENTS_COLLECTED=2
+CC_AGENTS_COLLECTED=3
 # agent_usage: the usage of an agent that worked on a branch of its own, per model,
 # recorded by the SubagentStop hook (agent-stop.sh) for /carbon-pr. Same token columns as
 # session_models; the agent's tokens are also in its session's row. repo is the
@@ -887,7 +889,14 @@ cc_is_excluded_model() {
 # each assistant message is kept per file (key message.id|requestId: streaming snapshots
 # grow output_tokens, the last one carries the final value; the same message in two
 # files is counted in both, as it always was), a message without a model string goes to
-# its file's dominant model, and the tokens are summed per model. The main transcript
+# its file's dominant model, and the tokens are summed per model. A request in which the
+# API ran the advisor (/advisor) reports that second model apart, in usage.iterations[]
+# entries of type "advisor_message" with their own model; the top-level usage fields hold
+# the answering model's tokens only. Each kept message therefore also counts its advisor
+# entries, under the advisor's model and at the message's timestamp (adv below); they do
+# not vote for the dominant model and are no message of their own for the replay count.
+# Entries of type "message" are the answering model's own passes, already in the top-level
+# fields. The main transcript
 # also gives its dominant model, its last git branch and its first timestamp. One JSON
 # line per file:
 #   {f, bad, main, dom, b, t0, t1, m: [[model, input, cache write, cache write 1h,
@@ -933,7 +942,12 @@ def ck: (.id | tostring) + "|" + (.rid | tostring);
         cw: (.message.usage.cache_creation_input_tokens | n),
         cw1h: (.message.usage.cache_creation.ephemeral_1h_input_tokens? | n),
         cr: (.message.usage.cache_read_input_tokens | n),
-        out: (.message.usage.output_tokens | n) }
+        out: (.message.usage.output_tokens | n),
+        adv: [ .message.usage.iterations | arrays | .[] | objects
+               | select(.type == "advisor_message" and (.model | type) == "string" and (.model | length) > 0)
+               | { model, it: (.input_tokens | n), cw: (.cache_creation_input_tokens | n),
+                   cw1h: (.cache_creation.ephemeral_1h_input_tokens? | n),
+                   cr: (.cache_read_input_tokens | n), out: (.output_tokens | n) } ] }
     elif $fn == $main and .type == "system" and .subtype == "compact_boundary" then
       { fn: $fn, cb: true, b: (.gitBranch | if type == "string" then . else "" end) }
     elif $fn == $main and (.gitBranch | type) == "string" and (.gitBranch | length) > 0 then
@@ -954,6 +968,7 @@ def ck: (.id | tostring) + "|" + (.rid | tostring);
 | [ $d0[] | select(.id == null or .rid == null or ($skip[ck] | not)) ] as $d
 | ($d | dom) as $dm
 | ($d | map(.ts) | map(select(length > 0)) | sort) as $ts
+| [ $d[] | (if .model == "" then .model = $dm else . end) | ., (.ts as $t | .adv[] | .ts = $t) ] as $x
 | { f: $file,
     bad: (map(select(.bad == true)) | length),
     main: ($file == $main),
@@ -961,10 +976,10 @@ def ck: (.id | tostring) + "|" + (.rid | tostring);
     b: ([.[] | (.b // "") | select(length > 0)] | last // ""),
     t0: ($ts | first // ""),
     t1: ($ts | last // ""),
-    m: [ $d | map(if .model == "" then .model = $dm else . end) | group_by(.model)[]
+    m: [ $x | group_by(.model)[]
          | [ .[0].model, (map(.it) | add), (map(.cw) | add), (map(.cw1h) | add),
              (map(.cr) | add), (map(.out) | add), (map(.out * (.it + .cw + .cr)) | add) ] ],
-    h: ( reduce ($d[] | (if .model == "" then .model = $dm else . end)
+    h: ( reduce ($x[]
                       | [ ([(.ts | if length >= 20 and .[4:5] == "-" and .[10:11] == "T" and .[13:14] == ":" and endswith("Z") then .[0:13] else "" end),
                             .model] | tojson), . ]) as [$k, $e]
            ({}; .[$k] = ((.[$k] // [0, 0, 0, 0, 0])
@@ -977,7 +992,7 @@ def ck: (.id | tostring) + "|" + (.rid | tostring);
                       elif .a then (.k += [$e | ck] | .a = false)
                       else . end)
                    | .k ),
-             sk: ([ $d0[] | select(.id != null and .rid != null and $skip[ck]) | .it + .cw + .cr + .out ] | add // 0) }
+             sk: ([ $d0[] | select(.id != null and .rid != null and $skip[ck]) | ., .adv[] | .it + .cw + .cr + .out ] | add // 0) }
       else {} end )
 '
 CC_JQ_MERGE_USAGE='
@@ -1090,7 +1105,7 @@ END {
 # what CC_JQ_FILE_USAGE puts in a file line, or to how cc_usage_read reads a file, needs
 # a new CC_USAGE_CACHE_VERSION (tests/run-usage-cache-tests.sh keeps the history).
 CC_JQ_ARGV_MAX=16000
-CC_USAGE_CACHE_VERSION=3
+CC_USAGE_CACHE_VERSION=4
 cc_session_usage() {
   local factors="$1" prices="$2" main="$3" raw_out line tag model rest exre="" rows="" hrows="" s_line="" p_line="" d_line="" f
   local LC_ALL=C dir sid base mainrel cachefile="" joined="" kept="" hits="" misses=""
