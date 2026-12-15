@@ -246,7 +246,7 @@ The OSS points there from five places: a one-line footer in `/carbon-report`, a 
 
 ### PR dev footprint (/carbon-pr)
 
-The number reviewers rarely see is what the PR cost to develop: your local Claude Code sessions while building the branch. `/carbon-pr` (or `scripts/generate-pr-report.sh`) sums the recorded sessions of the current branch and posts one sticky comment on its open PR, through your own `gh` auth. Run it after your push; running it again updates the same comment in place.
+The number reviewers rarely see is what the PR cost to develop: your local Claude Code sessions while building the branch. `/carbon-pr` (or `scripts/generate-pr-report.sh`) sums the recorded sessions of the current branch and posts one sticky comment on its open PR, through your own `gh` auth. Run it after your push; running it again updates the same comment in place. The first time Claude opens a pull request on your machine (`gh pr create`), one line shown to you names the command, once; `CLAUDE_CARBON_NO_PR_AUTO=1` keeps it away.
 
 ```
 **Claude Code carbon report** · developing this PR

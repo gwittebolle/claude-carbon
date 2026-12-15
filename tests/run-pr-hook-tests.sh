@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # run-pr-hook-tests.sh: assert the PR report a repository asks for
 # ("env": {"CLAUDE_CARBON_PR": "1"} in its .claude/settings.json):
-#  - scripts/pr-hook.sh (PostToolUse on `gh pr create` and `git push`): silent in a
-#    repository that does not ask; asks the developer once, on `gh pr create` only; leaves
+#  - scripts/pr-hook.sh (PostToolUse on `gh pr create` and `git push`): in a repository
+#    that does not ask, one line to the user about /carbon-pr on the first `gh pr create`
+#    of the machine, then silent; asks the developer once, on `gh pr create` only; leaves
 #    a marker once they said yes; nothing after never; CLAUDE_CARBON_NO_PR_AUTO;
 #  - scripts/generate-pr-report.sh --consent: the answer kept per repository;
 #  - scripts/pr-flush.sh: the marker consumed, the report run once, only with a yes;
@@ -102,8 +103,33 @@ rm -f "${DATA}/pr-consent.tsv"
 # ------------------------------------------------ a repository that does not ask
 PLAIN="${TMPROOT}/plain"
 new_repo "$PLAIN" "git@github.com:acme/plain.git" ""
-check "not asked for: gh pr create prints nothing" "$(hook 'gh pr create --fill' "$PLAIN")" ""
+check "not asked for: git push says nothing" "$(hook 'git push -u origin feat/x' "$PLAIN")" ""
+check "not asked for: a subagent's gh pr create says nothing" "$(jq -cn --arg d "$PLAIN" '{tool_input: {command: "gh pr create --fill"}, cwd: $d, agent_id: "a1"}' | env -u CLAUDE_CARBON_DB -u CLAUDE_CARBON_NO_PR_AUTO CLAUDE_CONFIG_DIR="$CFG" bash "${REPO_DIR}/scripts/pr-hook.sh")" ""
+check "not asked for: CLAUDE_CARBON_NO_PR_AUTO keeps the line away" "$(hook 'gh pr create --fill' "$PLAIN" CLAUDE_CARBON_NO_PR_AUTO=1)" ""
+check "not asked for: gh pr create --help says nothing" "$(hook 'gh pr create --help' "$PLAIN")" ""
+check "not asked for: none of those used up the line" "$([ -e "${DATA}/pr-hinted" ] && echo yes)" ""
+# The data folder cannot be written (the database kept elsewhere): silent, on both streams
+RO="${TMPROOT}/cfg-ro"
+mkdir -p "${RO}/claude-carbon"
+: >"${TMPROOT}/elsewhere.db"
+chmod 555 "${RO}/claude-carbon"
+check "not asked for: a data folder that cannot be written prints nothing at all" \
+  "$(payload 'gh pr create --fill' "$PLAIN" | env -u CLAUDE_CARBON_NO_PR_AUTO CLAUDE_CONFIG_DIR="$RO" CLAUDE_CARBON_DB="${TMPROOT}/elsewhere.db" bash "${REPO_DIR}/scripts/pr-hook.sh" 2>&1)" ""
+chmod 755 "${RO}/claude-carbon"
+HINT="$(hook 'gh pr create --fill' "$PLAIN")"
+check "not asked for: the first gh pr create names /carbon-pr to the user" "$(printf '%s' "$HINT" | jq -r '.systemMessage')" "claude-carbon: /carbon-pr posts this pull request's footprint as a comment."
+check "not asked for: nothing is given to Claude" "$(printf '%s' "$HINT" | jq -r 'has("hookSpecificOutput") or has("decision")')" "false"
+check "not asked for: said once per machine" "$(hook 'gh pr create --fill' "$PLAIN")" ""
+PLAIN2="${TMPROOT}/plain2"
+new_repo "$PLAIN2" "git@github.com:acme/plain2.git" ""
+check "not asked for: another repository does not bring it back" "$(hook 'gh pr create --fill' "$PLAIN2")" ""
 check "not asked for: no answer recorded" "$([ -f "${DATA}/pr-consent.tsv" ] && echo yes)" ""
+rm -f "${DATA}/pr-hinted"
+printf 'github.com/acme/other\tyes\t2026-01-01\n' >"${DATA}/pr-consent.tsv"
+check "not asked for: someone already asked the question in a repository is not told" "$(hook 'gh pr create --fill' "$PLAIN")" ""
+check "not asked for: and the line is kept for nobody" "$([ -e "${DATA}/pr-hinted" ] && echo yes)" ""
+rm -f "${DATA}/pr-consent.tsv"
+: >"${DATA}/pr-hinted" # the rest of this file is about repositories that ask
 
 # ------------------------------------------------ a repository that asks
 ASK="${TMPROOT}/ask"
