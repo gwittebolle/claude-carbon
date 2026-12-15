@@ -59,7 +59,7 @@ type World = {
   // What the SessionStart hook left: the tools it misses (setup-needed), and the mark
   // that it created the database by itself (auto-setup)
   setupNeeded?: string;
-  autoSetup?: boolean;
+  autoSetup?: boolean | string;
   // Another extension already took /carbon-panel
   commandTaken?: boolean;
   // What the prompt box holds
@@ -156,7 +156,11 @@ function world(on: any, options: World = {}) {
         ? { deny: "not found" }
         : { value: options.setupNeeded };
     if (path.endsWith("/claude-carbon/auto-setup"))
-      return options.autoSetup === true ? { value: "1\n" } : { deny: "not found" };
+      return options.autoSetup === true
+        ? { value: "1\n" }
+        : typeof options.autoSetup === "string"
+          ? { value: options.autoSetup }
+          : { deny: "not found" };
     if (path.endsWith("/.claude-plugin/plugin.json"))
       return { value: JSON.stringify({ name: PLUGIN, version: "1.12.5" }) };
     if (path.endsWith("/data/prices.json")) return { deny: "not found" };
@@ -947,7 +951,39 @@ describe("the /carbon-panel pane", () => {
     await startSession($);
     await startSession($);
     expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
+      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions. /carbon-panel les détaille. Rien n'est envoyé.",
+    ]);
+  });
+
+  test("while the first read of the history runs, nothing is said", async ($: any, on: any) => {
+    const { store, toasts } = world(on, { autoSetup: "2\n" });
+    await startSession($);
+    expect(toasts).toEqual([]);
+    expect(store.get("autosetup.announced")).toBeUndefined();
+  });
+
+  test("a first read that reported its end gives the total", async ($: any, on: any) => {
+    const { toasts } = world(on, { autoSetup: "2\ndone\n" });
+    await startSession($);
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
+      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions. /carbon-panel les détaille. Rien n'est envoyé.",
+    ]);
+  });
+
+  test("with nothing in the last 30 days, the word on the database gives no figure", async ($: any, on: any) => {
+    const old = Math.floor((NOW - 90 * DAY) / 1000);
+    const { toasts } = world(on, { autoSetup: true, history: `old\t${old}\t1000\n` });
+    await startSession($);
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
       "Vos sessions sont maintenant enregistrées sur cette machine, y compris celles déjà sur le disque. Rien n'est envoyé.",
+    ]);
+  });
+
+  test("the figure comes without /carbon-panel when the command is someone else's", async ($: any, on: any) => {
+    const { toasts } = world(on, { autoSetup: true, commandTaken: true });
+    await startSession($);
+    expect(toasts.map((t) => t.replaceAll(NBSP, " "))).toEqual([
+      "Vos 30 derniers jours sur cette machine : 16,0 kgCO₂ en 21 sessions. Rien n'est envoyé.",
     ]);
   });
 
@@ -958,7 +994,7 @@ describe("the /carbon-panel pane", () => {
     expect(toasts[0]).toContain("/carbon-panel");
     await startSession($);
     expect(toasts).toHaveLength(2);
-    expect(toasts[1]).toContain("enregistrées sur cette machine");
+    expect(toasts[1]).toContain("30 derniers jours sur cette machine");
   });
 
   test("a creation that left no history is not announced", async ($: any, on: any) => {
