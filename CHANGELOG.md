@@ -43,6 +43,22 @@ locale; the car factor still follows the locale. A session counts in the period 
 its CO2 counts when it was emitted, so today's line says "begun today". No factor, price or
 stored figure changes.
 
+### docs(methodology): the energy is read as more likely too high than too low
+
+The methodology and the README said the displayed total was more likely low than high. The
+sources read since then point the other way, and the text now says so. GitHub's December
+estimate of Claude Code with Opus 5.5 is 2.8x below what the Opus factors here give on the
+same token counts, and EcoLogits 0.12.0 reads Sonnet 5.5 at about half the figure used here.
+No factor moves: these sources agree on the direction and not on the size, and none measures
+Claude. The review stays set for March 2027, with the new figures in it.
+
+Three limits are added: a token of Claude 4.7 and later covers less text than one before it
+(about 30% more tokens for the same text), the developer's machine and the tools an agent
+runs are not counted, and neither is the development of the models. Two statements that
+contradicted the rest are corrected, on the cross-check with EcoLogits and on the share of
+cache reads in the total. The README no longer calls the badge's figure measured. No factor,
+price or stored figure changes.
+
 ## 2026-12-15
 
 ### feat: a new install hears its last 30 days in its first session, and is offered a card
