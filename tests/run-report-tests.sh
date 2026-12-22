@@ -81,13 +81,13 @@ make_db "$DB" "1000000:${YEAR}" "214000:${YEAR}" "500000:${LAST_YEAR}" "9000000:
 OUT="$(run_report "$DB" fr_FR)"
 # All-time 1,714,000 g / 142 g/km = 12,070 km.
 check "fr: car row, all-time total" \
-  "       12070 km en voiture        (142 gCO2e/km, ADEME 2025)" \
+  "  12,070 km driven by car (142 gCO2e/km, ADEME 2025)" \
   "$(line_after "$OUT" "--- Car equivalent (all-time) ---")"
 check "fr: budget line on the calendar year" \
-  "  Depuis le 1er janvier : 1 214 kg, soit 61 % du budget annuel de 2 t par personne" \
+  "  Since January 1: 1,214 kgCO₂, 61% of a 2 t per-person annual budget" \
   "$(line_after "$OUT" "--- Annual budget (${YEAR}) ---")"
-check "fr: budget note" "yes" \
-  "$(echo "$OUT" | grep -qF "(cible 2050 pour l'empreinte totale d'une personne, Carbone 4 2019)" && echo yes || echo no)"
+check "fr: the report is in English on a French locale too" "no" \
+  "$(echo "$OUT" | grep -qiE 'voiture|janvier|cible|soit' && echo yes || echo no)"
 check "fr: no other equivalence" "no" \
   "$(echo "$OUT" | grep -qiE 'gemini|steak|tgv|smartphone' && echo yes || echo no)"
 
@@ -95,10 +95,10 @@ check "fr: no other equivalence" "no" \
 
 OUT="$(run_report "$DB" en_US)"
 check "us: car row in miles" \
-  "        4361 miles driven by car  (393 gCO2e/mile, EPA, US average)" \
+  "  4,361 miles driven by car (393 gCO2e/mile, EPA, US average)" \
   "$(line_after "$OUT" "--- Car equivalent (all-time) ---")"
 check "us: budget line in English" \
-  "  Since January 1: 1,214 kg, 61% of a 2 t per-person annual budget" \
+  "  Since January 1: 1,214 kgCO₂, 61% of a 2 t per-person annual budget" \
   "$(line_after "$OUT" "--- Annual budget (${YEAR}) ---")"
 check "us: budget note" "yes" \
   "$(echo "$OUT" | grep -qF "(2050 target for a person's whole footprint, Carbone 4 2019)" && echo yes || echo no)"
@@ -107,7 +107,7 @@ check "us: no other equivalence" "no" \
 
 OUT="$(run_report "$DB" de_DE)"
 check "world: car row" \
-  "        8570 km driven by car     (200 gCO2/km, world average)" \
+  "  8,570 km driven by car (200 gCO2/km, world average)" \
   "$(line_after "$OUT" "--- Car equivalent (all-time) ---")"
 
 # No locale at all (the desktop app, a bare container): English text and the world set.
@@ -120,10 +120,10 @@ printf '#!/bin/sh\nexit 0\n' > "${NO_OS_LOCALE}/reg"
 chmod +x "${NO_OS_LOCALE}/defaults" "${NO_OS_LOCALE}/reg"
 OUT="$(unset LANG LC_ALL LC_MESSAGES; PATH="${NO_OS_LOCALE}:${PATH}"; run_report "$DB" "")"
 check "undetected: car row is the world one" \
-  "        8570 km driven by car     (200 gCO2/km, world average)" \
+  "  8,570 km driven by car (200 gCO2/km, world average)" \
   "$(line_after "$OUT" "--- Car equivalent (all-time) ---")"
 check "undetected: budget line in English" \
-  "  Since January 1: 1,214 kg, 61% of a 2 t per-person annual budget" \
+  "  Since January 1: 1,214 kgCO₂, 61% of a 2 t per-person annual budget" \
   "$(line_after "$OUT" "--- Annual budget (${YEAR}) ---")"
 
 # ---------------------------------------------------------------- 3. small totals
@@ -131,42 +131,42 @@ check "undetected: budget line in English" \
 DB="${TMPROOT}/small.db"
 make_db "$DB" "3400:${YEAR}"
 check "fr: one decimal under 10 kg" \
-  "  Depuis le 1er janvier : 3,4 kg, soit 0,2 % du budget annuel de 2 t par personne" \
+  "  Since January 1: 3.4 kgCO₂, 0.2% of a 2 t per-person annual budget" \
   "$(line_after "$(run_report "$DB" fr_FR)" "--- Annual budget (${YEAR}) ---")"
 check "en: one decimal under 10 kg" \
-  "  Since January 1: 3.4 kg, 0.2% of a 2 t per-person annual budget" \
+  "  Since January 1: 3.4 kgCO₂, 0.2% of a 2 t per-person annual budget" \
   "$(line_after "$(run_report "$DB" en_GB)" "--- Annual budget (${YEAR}) ---")"
 
 DB="${TMPROOT}/tiny.db"
 make_db "$DB" "40:${YEAR}"
 check "fr: grams and a floor under 0.1 %" \
-  "  Depuis le 1er janvier : 40 g, soit < 0,1 % du budget annuel de 2 t par personne" \
+  "  Since January 1: 40 gCO₂, < 0.1% of a 2 t per-person annual budget" \
   "$(line_after "$(run_report "$DB" fr_FR)" "--- Annual budget (${YEAR}) ---")"
 
 # Rounding boundaries: 9.98 kg and 9.975 % round up to 10, printed whole.
 DB="${TMPROOT}/edge-kg.db"
 make_db "$DB" "9980:${YEAR}"
 check "fr: 9.98 kg rounds to whole kg" \
-  "  Depuis le 1er janvier : 10 kg, soit 0,5 % du budget annuel de 2 t par personne" \
+  "  Since January 1: 10 kgCO₂, 0.5% of a 2 t per-person annual budget" \
   "$(line_after "$(run_report "$DB" fr_FR)" "--- Annual budget (${YEAR}) ---")"
 DB="${TMPROOT}/edge-pct.db"
 make_db "$DB" "199500:${YEAR}"
 check "fr: 9.975 % rounds to a whole percent" \
-  "  Depuis le 1er janvier : 200 kg, soit 10 % du budget annuel de 2 t par personne" \
+  "  Since January 1: 200 kgCO₂, 10% of a 2 t per-person annual budget" \
   "$(line_after "$(run_report "$DB" fr_FR)" "--- Annual budget (${YEAR}) ---")"
 
 # Sessions only in earlier years: the budget share starts again at zero.
 DB="${TMPROOT}/old.db"
 make_db "$DB" "500000:${LAST_YEAR}"
 check "fr: nothing this year" \
-  "  Depuis le 1er janvier : 0 g, soit 0 % du budget annuel de 2 t par personne" \
+  "  Since January 1: 0 gCO₂, 0% of a 2 t per-person annual budget" \
   "$(line_after "$(run_report "$DB" fr_FR)" "--- Annual budget (${YEAR}) ---")"
 
 # Over the budget, whole kg grouped by thousands.
 DB="${TMPROOT}/big.db"
 make_db "$DB" "2468000:${YEAR}"
 check "en: over the budget" \
-  "  Since January 1: 2,468 kg, 123% of a 2 t per-person annual budget" \
+  "  Since January 1: 2,468 kgCO₂, 123% of a 2 t per-person annual budget" \
   "$(line_after "$(run_report "$DB" en_US)" "--- Annual budget (${YEAR}) ---")"
 
 # ---------------------------------------------------------------- 3. finding the install
@@ -184,7 +184,7 @@ OUT="$(
     bash "$REPORT" 2>&1
 )"
 check "quoted statusLine: the install is found" \
-  "  Since January 1: 2,468 kg, 123% of a 2 t per-person annual budget" \
+  "  Since January 1: 2,468 kgCO₂, 123% of a 2 t per-person annual budget" \
   "$(line_after "$OUT" "--- Annual budget (${YEAR}) ---")"
 
 # The plugin's own status line: a small script in the data folder, next to a plugin-root
@@ -202,7 +202,7 @@ OUT="$(
     bash "$REPORT" 2>&1
 )"
 check "plugin status line: the install is the folder plugin-root names" \
-  "  Since January 1: 2,468 kg, 123% of a 2 t per-person annual budget" \
+  "  Since January 1: 2,468 kgCO₂, 123% of a 2 t per-person annual budget" \
   "$(line_after "$OUT" "--- Annual budget (${YEAR}) ---")"
 
 # plugin-root naming a copy that is gone (an update removed it): the lookup falls through
@@ -214,7 +214,7 @@ OUT="$(
     CLAUDE_CARBON_LOCALE=en_US bash "$REPORT" 2>&1
 )"
 check "plugin status line, copy gone: falls through to the next guess" \
-  "  Since January 1: 2,468 kg, 123% of a 2 t per-person annual budget" \
+  "  Since January 1: 2,468 kgCO₂, 123% of a 2 t per-person annual budget" \
   "$(line_after "$OUT" "--- Annual budget (${YEAR}) ---")"
 
 # ---------------------------------------------------------------- 4. a session dated by the hour
@@ -227,8 +227,40 @@ cc_ensure_schema "$DB"
 sqlite3 "$DB" "INSERT INTO sessions (session_id, project, model, co2_grams, cost_usd, started_at, timed) VALUES ('h', 'proj', 'claude-sonnet-4-5', 30.0, 0.5, strftime('%Y-%m-%dT%H:%M:%SZ', $((NOW_H - 172800)), 'unixepoch'), 1);
   INSERT INTO session_hours (session_id, hour_start, model, co2_grams, cost_usd) VALUES ('h', $((NOW_H - 172800)), 'claude-sonnet-4-5', 10.0, 0.2), ('h', ${NOW_H}, 'claude-sonnet-4-5', 20.0, 0.3);"
 OUT="$(TZ=UTC0 run_report "$DB" en_US)"
-check "dated by the hour: today holds the hour emitted today" "  CO2       : 20.0g" "$(line_after "$OUT" "Today (")"
-check "dated by the hour: no session begun today" "  Sessions  : 0" "$(echo "$OUT" | grep -A2 -F "Today (" | sed -n 3p)"
+check "dated by the hour: today holds the hour emitted today" "  CO2       : 20 gCO₂" "$(line_after "$OUT" "Today (")"
+check "dated by the hour: no session begun today" "  Sessions  : 0 begun today" "$(echo "$OUT" | grep -A2 -F "Today (" | sed -n 3p)"
+
+# ---------------------------------------------------------------- 4b. long lists and columns
+# Twelve projects: ten rows, then the other two summed in one, and every row's separators
+# in the same columns whatever the figure's length.
+DB="${TMPROOT}/projects.db"
+make_db "$DB"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  sqlite3 "$DB" "INSERT INTO sessions (session_id, project, model, co2_grams, cost_usd, started_at, excluded) VALUES ('p${i}', 'proj${i}', 'claude-opus-5-5', $((13 - i)) * 100, 1234.5, '${YEAR}-01-02T10:00:00Z', 0);"
+done
+sqlite3 "$DB" "UPDATE sessions SET co2_grams = 1692603.9 WHERE session_id = 'p1';"
+OUT="$(run_report "$DB" fr_FR)"
+LIST="$(echo "$OUT" | sed -n '/^--- By project ---/,/^$/p')"
+check "projects: the first ten, then one line" "10|1" "$(echo "$LIST" | grep -c '^proj[0-9]')|$(echo "$LIST" | grep -c '^2 others ')"
+check "projects: the last line sums the others" '300 gCO₂|2|$2,469.00' \
+  "$(echo "$LIST" | grep '^2 others ' | awk -F ' *[|] *' '{ print $2 "|" $3 "|" $4 }')"
+check "projects: figures grouped, two decimals on the cost" '1,693 kgCO₂|1|$1,234.50' \
+  "$(echo "$LIST" | grep '^proj1 ' | awk -F ' *[|] *' '{ print $2 "|" $3 "|" $4 }')"
+check "projects: one position for the second separator" "1" \
+  "$(echo "$LIST" | grep -E '^(proj|2 others)' | sed 's/₂/2/' | awk '{ a = index($0, "|"); print a + index(substr($0, a + 1), "|") }' | sort -u | wc -l | tr -d ' ')"
+
+# A folder's name can hold a "|": it must not shift the figures, in the list, in the line
+# that sums the rest or in the top five. A dated model id keeps the columns aligned.
+sqlite3 "$DB" "UPDATE sessions SET project = 'site|v2', co2_grams = 50 WHERE session_id = 'p12';
+  UPDATE sessions SET project = 'x|y', model = 'claude-sonnet-4-5-20250929' WHERE session_id = 'p1';"
+OUT="$(run_report "$DB" en_US)"
+check "a | in a project's name: the others are summed right" '250 gCO₂|2|$2,469.00' \
+  "$(echo "$OUT" | grep '^2 others ' | awk -F ' *[|] *' '{ print $2 "|" $3 "|" $4 }')"
+check "a | in a project's name: its own figures stay in place" "2" \
+  "$(echo "$OUT" | grep -F 'x|y ' | grep -cF '| 1,693 kgCO₂  |')"
+check "top five: a dated model id fits its column" "1" \
+  "$(echo "$OUT" | grep -E "^${YEAR}-01-0[12] " | grep -vF 'x|y' | awk -F '|' '{ print length($4) }' | sort -u | wc -l | tr -d ' ')"
+check "top five: the dated id and its cost" "1" "$(echo "$OUT" | grep -cF '| claude-sonnet-4-5-20250929 | $1,234.50')"
 
 # ---------------------------------------------------------------- 5. an older install
 # The install found holds a library older than this command (a clone the status line still

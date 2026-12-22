@@ -101,7 +101,7 @@ case "$FAKE_CYG" in */claude-carbon-cygpath.*) rm -rf "$FAKE_CYG" ;; esac
 
 # ── 2. cc_num_ge: the bc replacement ─────────────────────────────────────────
 # bc is absent from Git for Windows, so every float comparison moved to awk. These
-# are the exact thresholds format_co2 and the projection tier depend on.
+# are the exact thresholds format_co2 and the card's figures depend on.
 echo ""
 echo "cc_num_ge (awk float comparison)"
 # shellcheck source=scripts/portable-lib.sh
@@ -519,7 +519,7 @@ JANDATE
     bad "early January: the card covers the year just ended" "$JAN_OUT"
   fi
   JAN_OUT="$(january_card 2027-01-11)"
-  if [ "$JAN_OUT" = 'Totals since January 2027: 50.0 kg CO2e · 1 sessions' ]; then
+  if [ "$JAN_OUT" = 'Totals since January 2027: 50 kg CO2e · 1 sessions' ]; then
     ok "January 11th: the card covers the new year"
   else
     bad "January 11th: the card covers the new year" "$JAN_OUT"
@@ -532,14 +532,14 @@ JANDATE
   # Installed in January: nothing in the year just ended, so the card is the new year's
   sqlite3 "$JAN_DB" "DELETE FROM sessions WHERE started_at < '2027-01-01';"
   JAN_OUT="$(january_card 2027-01-05)"
-  if [ "$JAN_OUT" = 'Totals since January 2027: 50.0 kg CO2e · 1 sessions' ]; then
+  if [ "$JAN_OUT" = 'Totals since January 2027: 50 kg CO2e · 1 sessions' ]; then
     ok "early January, no session last year: the card covers the new year"
   else
     bad "early January, no session last year: the card covers the new year" "$JAN_OUT"
   fi
   JAN_OUT="$(january_card 2027-01-05 --since 2027-01-01)"
   case "$JAN_OUT" in
-    'Totals since 2027-01-01: 50.0 kg CO2e · 1 sessions') ok "early January: a period asked for is kept" ;;
+    'Totals since 2027-01-01: 50 kg CO2e · 1 sessions') ok "early January: a period asked for is kept" ;;
     *) bad "early January: a period asked for is kept" "$JAN_OUT" ;;
   esac
 

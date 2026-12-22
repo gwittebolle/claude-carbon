@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-22
+
+### feat(card): figures rounded as their language writes them, and no more yearly projection
+
+The `/carbon-card` summary carried a "yearly projection". On a card made in late December it
+extrapolated a year that was nearly over, and on the card of a year just closed it still gave
+one: 2.6 - 4.3 t under a total of 1,693 kg. Its two bounds were the average rate and the rate of
+the last 30 days, which reads as a margin of error and is not one. The tile is gone and the
+three others share the width.
+
+The cards also round to the kilogram from 10 kg up, one decimal under that, and group
+thousands: "1 693 kg", "11 920 km" and "52 234 $" in French, "1,693 kg", "11,920 km" and
+"$52,234" in English. The `Totals since` line follows the English card. The French month labels
+read "Juin", "Juil", "Août". The badge, the status line and the pull request report keep their
+format. The README's example is redrawn from the same figures.
+
+### feat: /carbon-report prints readable figures, in English, and ten projects
+
+The report printed raw grams ("1692603.9g"), costs to four decimals, two lines in French on a
+French locale and one line per project folder, 94 of them on the author's machine. CO2 now
+reads "1,693 kgCO₂" (grams under a kilo, one decimal under 10 kg), costs have two decimals,
+and the projects past the tenth are summed in one line. The text is in English on every
+locale; the car factor still follows the locale. A session counts in the period it began while
+its CO2 counts when it was emitted, so today's line says "begun today". No factor, price or
+stored figure changes.
+
 ## 2026-12-15
 
 ### feat: a new install hears its last 30 days in its first session, and is offered a card

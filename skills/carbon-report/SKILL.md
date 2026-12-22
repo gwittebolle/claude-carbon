@@ -111,32 +111,62 @@ SLICES="$(cc_slices_with "$DB_PATH")" || true
 DAY_LO="$(cc_local_epoch "$TODAY")"; DAY_HI="$(cc_local_epoch "$TODAY" '+1 day')"
 YEAR_LO="$(cc_local_epoch "${CURRENT_YEAR}-01-01")"; YEAR_HI="$(cc_local_epoch "${CURRENT_YEAR}-01-01" '+1 year')"
 
+# Every CO2 figure, one per input line: grams under a kilo, then kg, one decimal under
+# 10 kg and whole kg above, thousands grouped. The thresholds sit where the rounding crosses
+# over, so 9.98 kg prints "10 kgCO₂". An estimate read to the gram past a kilo says more
+# than the factors know.
+FMT_AWK='
+  function group(n,   ip, dec, out) {
+    ip = n; dec = ""; out = ""
+    if (index(n, ".")) { ip = substr(n, 1, index(n, ".") - 1); dec = substr(n, index(n, ".")) }
+    while (length(ip) > 3) { out = "," substr(ip, length(ip) - 2) out; ip = substr(ip, 1, length(ip) - 3) }
+    return ip out dec
+  }
+  function co2(g) {
+    if (g < 999.5) return sprintf("%.0f gCO₂", g)
+    if (g < 9950) return sprintf("%.1f kgCO₂", g / 1000)
+    return group(sprintf("%.0f", g / 1000)) " kgCO₂"
+  }
+  function usd(c) { return "$" group(sprintf("%.2f", c)) }
+  # co2() padded to 12 columns: the subscript is several bytes that some awks count as one
+  function co2_cell(g,   s, pad, n) {
+    s = co2(g); sub(/₂/, "", s)
+    for (n = length(s) + 1; n < 12; n++) pad = pad " "
+    return s "₂" pad
+  }'
+fmt_co2() { awk "$FMT_AWK"' { print co2($1) }'; }
+fmt_int() { awk "$FMT_AWK"' { print group(sprintf("%d", $1)) }'; }
+
 # --- Aggregates ---
-TODAY_CO2="$(sqlite3 "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(co2_grams), 0) FROM slices WHERE at >= ${DAY_LO} AND at < ${DAY_HI};" | awk '{printf "%.1f", $1}')"
+TODAY_CO2="$(sqlite3 "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(co2_grams), 0) FROM slices WHERE at >= ${DAY_LO} AND at < ${DAY_HI};" | fmt_co2)"
 TODAY_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED} AND ${CC_SQL_STARTED} >= ${DAY_LO} AND ${CC_SQL_STARTED} < ${DAY_HI};")"
 
-YEAR_CO2="$(sqlite3 "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(co2_grams), 0) FROM slices WHERE at >= ${YEAR_LO} AND at < ${YEAR_HI};" | awk '{printf "%.1f", $1}')"
-YEAR_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED} AND ${CC_SQL_STARTED} >= ${YEAR_LO} AND ${CC_SQL_STARTED} < ${YEAR_HI};")"
+YEAR_GRAMS="$(sqlite3 "$DB_PATH" "${SLICES} SELECT COALESCE(SUM(co2_grams), 0) FROM slices WHERE at >= ${YEAR_LO} AND at < ${YEAR_HI};")"
+YEAR_CO2="$(echo "$YEAR_GRAMS" | fmt_co2)"
+YEAR_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED} AND ${CC_SQL_STARTED} >= ${YEAR_LO} AND ${CC_SQL_STARTED} < ${YEAR_HI};" | fmt_int)"
 
-ALL_CO2="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(co2_grams), 0) FROM sessions WHERE ${NOT_EXCLUDED};" | awk '{printf "%.1f", $1}')"
-ALL_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED};")"
-ALL_COST="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(cost_usd), 0) FROM sessions WHERE ${NOT_EXCLUDED};" | awk '{printf "%.2f", $1}')"
+ALL_GRAMS="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(co2_grams), 0) FROM sessions WHERE ${NOT_EXCLUDED};")"
+ALL_CO2="$(echo "$ALL_GRAMS" | fmt_co2)"
+ALL_SESSIONS="$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM sessions WHERE ${NOT_EXCLUDED};" | fmt_int)"
+ALL_COST="$(sqlite3 "$DB_PATH" "SELECT COALESCE(SUM(cost_usd), 0) FROM sessions WHERE ${NOT_EXCLUDED};" | awk "$FMT_AWK"' { print usd($1) }')"
 
 # --- Car equivalent (all-time total) ---
 # Factor: data/factors.json "equivalences", the car row of the detected set, the
 # same factor, label and source the cards use; derivations in METHODOLOGY.md
 # "Equivalences used in reports". France gets ADEME, a US
 # locale EPA in miles, everyone else (undetected locales included) the world average. The other rows of each
-# set (Gemini prompt, TGV, steak, phone charge) stay in factors.json, unused here.
-IFS='|' read -r CAR_DIVISOR CAR_DECIMALS CAR_LABEL CAR_SOURCE <<< \
+# set (Gemini prompt, TGV, steak, phone charge) stay in factors.json, unused here. The label
+# is built from the unit: the report is in English on every locale, factors.json names the
+# French row in French for the pane.
+IFS='|' read -r CAR_DIVISOR CAR_UNIT CAR_SOURCE <<< \
   "$(jq -r --arg set "$EQUIV_SET" \
-    '.equivalences[$set][] | select(.id == "car") | "\(.divisor)|\(.decimals)|\(.label)|\(.source)"' "$FACTORS_FILE" 2>/dev/null)"
+    '.equivalences[$set][] | select(.id == "car") | "\(.divisor)|\(.unit)|\(.source)"' "$FACTORS_FILE" 2>/dev/null)"
 # A malformed or hand-edited factors.json must fail loudly, not print an empty section
-if [ -z "${CAR_DIVISOR:-}" ] || [ -z "${CAR_LABEL:-}" ]; then
+if [ -z "${CAR_DIVISOR:-}" ] || [ -z "${CAR_UNIT:-}" ]; then
   echo "Error: could not read the car row of the '$EQUIV_SET' equivalence set from $FACTORS_FILE" >&2
   exit 1
 fi
-CAR_COUNT="$(echo "$ALL_CO2" | awk -v d="$CAR_DIVISOR" -v p="${CAR_DECIMALS:-0}" '{ fmt = "%." p "f"; printf fmt, $1 / d }')"
+CAR_COUNT="$(echo "$ALL_GRAMS" | awk -v d="$CAR_DIVISOR" "$FMT_AWK"' { print group(sprintf("%.0f", $1 / d)) }')"
 
 # --- Share of a 2 t per-person annual budget (current calendar year) ---
 # 2 tCO2e per person per year is the 2050 target for a person's whole footprint
@@ -146,53 +176,30 @@ CAR_COUNT="$(echo "$ALL_CO2" | awk -v d="$CAR_DIVISOR" -v p="${CAR_DECIMALS:-0}"
 # Sources: METHODOLOGY.md "Equivalences used in reports". Kept here rather than in
 # data/factors.json: it is not an emission factor and no other script reads it.
 BUDGET_GRAMS=2000000
-# French layout on the French set (the one whose labels are in French), English otherwise.
-BUDGET_LANG="en"; [ "$EQUIV_SET" = "fr" ] && BUDGET_LANG="fr"
-BUDGET_FIGURES="$(echo "$YEAR_CO2" | awk -v b="$BUDGET_GRAMS" -v lang="$BUDGET_LANG" '
-  # Thousands grouped (space in French, comma in English), decimal comma in French.
-  function group(n,   ip, dec, out) {
-    ip = n; dec = ""
-    if (index(n, ".")) { ip = substr(n, 1, index(n, ".") - 1); dec = substr(n, index(n, ".") + 1) }
-    out = ""
-    while (length(ip) > 3) { out = (lang == "fr" ? " " : ",") substr(ip, length(ip) - 2) out; ip = substr(ip, 1, length(ip) - 3) }
-    out = ip out
-    if (dec != "") out = out (lang == "fr" ? "," : ".") dec
-    return out
-  }
-  {
-    # Grams under a kilo, then kg: one decimal under 10 kg, whole kg above.
-    # Thresholds sit where the rounding crosses over, so 9.98 kg prints "10 kg", not "10.0 kg".
-    if ($1 < 999.5) qty = sprintf("%.0f", $1) " g"
-    else if ($1 < 9950) qty = group(sprintf("%.1f", $1 / 1000)) " kg"
-    else qty = group(sprintf("%.0f", $1 / 1000)) " kg"
-    pct = $1 / b * 100
-    if (pct == 0) pcts = "0"
-    else if (pct < 0.1) pcts = (lang == "fr") ? "< 0,1" : "< 0.1"
-    else if (pct < 9.95) pcts = group(sprintf("%.1f", pct))
-    else pcts = group(sprintf("%.0f", pct))
-    printf "%s|%s", qty, pcts
-  }')"
-BUDGET_QTY="${BUDGET_FIGURES%%|*}"
-BUDGET_PCT="${BUDGET_FIGURES#*|}"
-if [ "$BUDGET_LANG" = "fr" ]; then
-  BUDGET_LINE="Depuis le 1er janvier : ${BUDGET_QTY}, soit ${BUDGET_PCT} % du budget annuel de 2 t par personne"
-  BUDGET_NOTE="(cible 2050 pour l'empreinte totale d'une personne, Carbone 4 2019)"
-else
-  BUDGET_LINE="Since January 1: ${BUDGET_QTY}, ${BUDGET_PCT}% of a 2 t per-person annual budget"
-  BUDGET_NOTE="(2050 target for a person's whole footprint, Carbone 4 2019)"
-fi
+BUDGET_PCT="$(echo "$YEAR_GRAMS" | awk -v b="$BUDGET_GRAMS" "$FMT_AWK"' {
+  pct = $1 / b * 100
+  if (pct == 0) print "0"
+  else if (pct < 0.1) print "< 0.1"
+  else if (pct < 9.95) printf "%.1f\n", pct
+  else print group(sprintf("%.0f", pct))
+}')"
 
 # --- Top 5 sessions by CO2 ---
-TOP5="$(sqlite3 -separator '|' "$DB_PATH" \
-  "SELECT DATE(started_at, 'localtime'), project, ROUND(co2_grams, 2), model, ROUND(cost_usd, 4)
+# Tabs between the columns: a folder's name can hold a "|", which would shift the figures.
+TAB="$(printf '\t')"
+TOP5="$(sqlite3 -separator "$TAB" "$DB_PATH" \
+  "SELECT DATE(started_at, 'localtime'), project, co2_grams, model, cost_usd
    FROM sessions
    WHERE ${NOT_EXCLUDED}
    ORDER BY co2_grams DESC
    LIMIT 5;")"
 
 # --- By project ---
-BY_PROJECT="$(sqlite3 -separator '|' "$DB_PATH" \
-  "SELECT project, ROUND(SUM(co2_grams), 2), COUNT(*), ROUND(SUM(cost_usd), 4)
+# The first ten, then the rest in one line: a folder per worktree makes a list of hundreds,
+# which whoever runs the command has to read and Claude has to print.
+MAX_PROJECTS=10
+BY_PROJECT="$(sqlite3 -separator "$TAB" "$DB_PATH" \
+  "SELECT project, SUM(co2_grams), COUNT(*), SUM(cost_usd)
    FROM sessions
    WHERE ${NOT_EXCLUDED}
    GROUP BY project
@@ -203,38 +210,40 @@ echo "  claude-carbon report"
 echo "==============================="
 echo ""
 echo "Today (${TODAY})"
-echo "  CO2       : ${TODAY_CO2}g"
-echo "  Sessions  : ${TODAY_SESSIONS}"
+echo "  CO2       : ${TODAY_CO2}"
+echo "  Sessions  : ${TODAY_SESSIONS} begun today"
 echo ""
 echo "${CURRENT_YEAR}"
-echo "  CO2       : ${YEAR_CO2}g"
+echo "  CO2       : ${YEAR_CO2}"
 echo "  Sessions  : ${YEAR_SESSIONS}"
 echo ""
 echo "All time"
-echo "  CO2       : ${ALL_CO2}g"
+echo "  CO2       : ${ALL_CO2}"
 echo "  Sessions  : ${ALL_SESSIONS}"
-echo "  Cost      : \$${ALL_COST}"
+echo "  Cost      : ${ALL_COST}"
 echo ""
 echo "--- Car equivalent (all-time) ---"
-printf "  %10s %-20s (%s)\n" "$CAR_COUNT" "$CAR_LABEL" "$CAR_SOURCE"
+echo "  ${CAR_COUNT} ${CAR_UNIT} driven by car (${CAR_SOURCE})"
 echo ""
 echo "--- Annual budget (${CURRENT_YEAR}) ---"
-echo "  ${BUDGET_LINE}"
-echo "  ${BUDGET_NOTE}"
+echo "  Since January 1: ${YEAR_CO2}, ${BUDGET_PCT}% of a 2 t per-person annual budget"
+echo "  (2050 target for a person's whole footprint, Carbone 4 2019)"
 echo ""
 echo "--- Top 5 sessions by CO2 ---"
-echo "Date        | Project                 | CO2 (g) | Model                          | Cost"
-echo "------------|-------------------------|---------|--------------------------------|--------"
-while IFS='|' read -r date project co2 model cost; do
-  printf "%-11s | %-23s | %-7s | %-30s | \$%s\n" "$date" "$project" "$co2" "$model" "$cost"
-done <<< "$TOP5"
+echo "Date       | Project                   | CO2          | Model                      | Cost"
+echo "-----------|---------------------------|--------------|----------------------------|-----------"
+echo "$TOP5" | awk -F "$TAB" "$FMT_AWK"' NF {
+  printf "%-10s | %-25s | %s | %-26s | %s\n", $1, $2, co2_cell($3), $4, usd($5)
+}'
 echo ""
 echo "--- By project ---"
-echo "Project                  | CO2 (g)  | Sessions | Cost"
-echo "-------------------------|----------|----------|--------"
-while IFS='|' read -r project co2 sessions cost; do
-  printf "%-25s | %-8s | %-8s | \$%s\n" "$project" "$co2" "$sessions" "$cost"
-done <<< "$BY_PROJECT"
+echo "Project                   | CO2          | Sessions | Cost"
+echo "--------------------------|--------------|----------|-----------"
+echo "$BY_PROJECT" | awk -F "$TAB" -v max="$MAX_PROJECTS" "$FMT_AWK"'
+  function row(p, g, n, c) { printf "%-25s | %s | %-8s | %s\n", p, co2_cell(g), group(n), usd(c) }
+  NF && NR <= max { row($1, $2, $3, $4) }
+  NF && NR > max { k++; g += $2; n += $3; c += $4 }
+  END { if (k) row(k " other" (k > 1 ? "s" : ""), g, n, c) }'
 echo ""
 echo "Team view (same methodology): tokenclimate.com"
 echo ""
