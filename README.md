@@ -93,7 +93,7 @@ claude-carbon is an open source Claude Code plugin that tracks the carbon footpr
 ## Example report
 
 <p align="center">
-  <img src="docs/example-card.png" alt="claude-carbon summary card: 1190.3 kg of estimated CO2 from January to September 2026, a bar per month, then 25.3B tokens processed, 94% of them cache reads, a car equivalent, the API-price cost and a yearly projection" width="540">
+  <img src="docs/example-card.png" alt="claude-carbon summary card: 1,190 kg of estimated CO2 from January to September 2026, a bar per month, then 25.3B tokens processed, 94% of them cache reads, a car equivalent and the API-price cost" width="540">
 </p>
 
 Generate yours with `/carbon-card` in Claude Code. The summary and detailed PNGs land in
@@ -108,8 +108,8 @@ window, and a screenshot of it does the job.
 The token count on the card is every token Claude processed, cache reads included, as `ccusage` counts them; the grey line under it gives the share of cache reads. The card's footer says where to find the tool, `claude-carbon sur GitHub` / `claude-carbon on GitHub`, with the address below it.
 
 From the 1st to the 10th of each month the status line ends with `📊 September: 84.2kgCO₂ · /carbon-card`:
-the total of the month just closed, the bar the card draws for it, in the same format as the
-session figure. It is read from carbon.db once a day while the nudge shows, and kept in
+the total of the month just closed, in the same format as the session figure (the card draws it
+as a bar and rounds it to the kilogram). It is read from carbon.db once a day while the nudge shows, and kept in
 `~/.claude/claude-carbon/last-month-total`. Like the card, it counts the CO2 in the month it was
 emitted, local time, a session running across the 1st split between the two months. A month
 with CO2 on fewer than 7 days gets no nudge, so a fresh install is not pushed to share a
