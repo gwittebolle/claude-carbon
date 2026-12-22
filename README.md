@@ -391,17 +391,17 @@ Note: backfill now derives project names from the transcript's `cwd` (matching t
 
 ## Badge
 
-`/carbon-badge` prints a ready-to-paste shields.io badge with your measured all-time footprint and the month it was taken, clickable to the methodology:
+`/carbon-badge` prints a ready-to-paste shields.io badge with your estimated all-time footprint and the month it was taken, clickable to the methodology:
 
 [![Claude Code carbon footprint](https://img.shields.io/badge/claude--carbon-1139.2%20kg%20CO2e%2C%202026--09-2f6f4f)](https://github.com/gwittebolle/claude-carbon/blob/main/METHODOLOGY.md)
 
-<sub>That badge is live, not a mockup: the author's own total, 1,208 sessions measured between 15 January 2026 and 16 September 2026. It is one developer's footprint, not the project's.</sub>
+<sub>That badge is live, not a mockup: the author's own total, 1,208 sessions recorded between 15 January 2026 and 16 September 2026. It is one developer's footprint, not the project's.</sub>
 
 ```markdown
 [![Claude Code carbon footprint](https://img.shields.io/badge/claude--carbon-1139.2%20kg%20CO2e%2C%202026--09-2f6f4f)](https://github.com/gwittebolle/claude-carbon/blob/main/METHODOLOGY.md)
 ```
 
-The badge is a static image built from your local database, so the number is measured, not estimated on the fly, and nothing is sent anywhere. The month in the message says how old the figure is; re-run `/carbon-badge` whenever you want to refresh both.
+The badge is a static image built from your local database, so it is the total the reports give, and nothing is sent anywhere. The month in the message says how old the figure is; re-run `/carbon-badge` whenever you want to refresh both.
 
 It is one developer's total, so it belongs in your profile README or a personal project. In a team or organisation repository, reviewers will ask what produced the number and why it links out of the organisation, and they will be right to.
 
@@ -489,7 +489,7 @@ In gCO2e per million tokens. In a Claude Code session, about 98% of the tokens a
 - Sonnet factors are a 3-point least-squares fit to the three Claude 3.7 Sonnet per-query energies estimated in Jegham et al. v6 (0.950 / 2.989 / 5.671 Wh), giving a ~21:1 output:input ratio; independent public estimates land within the same order of magnitude. Anthropic publishes no per-model energy data. Opus and Fable are extrapolated: Opus = 2x Sonnet (honest band 2x-5x), Fable = 2x Opus. Haiku takes the upper value EcoLogits 0.12.0 gives for Claude Haiku 5.5, about 0.05x Sonnet. See [METHODOLOGY.md](METHODOLOGY.md).
 - Sessions run on non-Anthropic models (e.g. local models behind `ANTHROPIC_BASE_URL`) are stored with their raw tokens but zero cost/CO2 and excluded from reports - a datacenter factor doesn't apply to them. Add patterns to `exclude_models` in `data/factors.json` to exclude more models by name.
 - Cache read tokens are counted at a reduced factor (default 0.08 of an input token, set in `data/factors.json`). A cached token skips most of the prefill compute; the factor stands for what cached context still costs a call, mostly while the reply is written (0.06 to 0.10 of a fresh read from 128k to 240k tokens of context, measured on one open model in December 2026). This is an engineering estimate derived from the literature, not Anthropic's 0.1x billing ratio. The decode-phase re-read of the cache grows with context length x generated tokens and is not modelled yet; every session stores that product (`output_context_sum`) so a calibrated term can be applied to history later. See [METHODOLOGY.md](METHODOLOGY.md).
-- Reviewed against the April-September 2026 literature (measurement papers, provider disclosures, the Watershed framework) with a sensitivity run on 30 days of real transcripts: no factor moved, the displayed figure is more likely low than high, next review March 2027. See [Where the estimate stands](METHODOLOGY.md#where-the-estimate-stands-september-2026).
+- Reviewed against the April-September 2026 literature (measurement papers, provider disclosures, the Watershed framework) with a sensitivity run on 30 days of real transcripts: no factor moved, next review March 2027. The sources read since, up to December 2026, put the energy more likely too high than too low, by up to about 2.8x on Opus. See [Where the estimate stands](METHODOLOGY.md#where-the-estimate-stands-september-2026).
 - Carbon intensity uses the AWS region grid (location-based, 0.287 kgCO2e/kWh), not real-time grid data. This sits at the low end of the location-based range; the US national average is ~380 g/kWh.
 - Anthropic does not publish Scope 1, 2, or 3 emissions. These estimates are independent and based on academic research, not provider data.
 
