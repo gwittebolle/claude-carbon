@@ -157,6 +157,21 @@ check "format_co2 9999999"  "10000.0 kg" "$(format_co2 9999999)"
 check "format_co2 10000000" "10.0 t"     "$(format_co2 10000000)"
 check "format_co2 25400000" "25.4 t"     "$(format_co2 25400000)"
 
+# The card's own figures, lifted out of generate-report.sh: rounded, and grouped as each
+# language does, with a no-break space in French.
+CARD_FIGURES="${TMPROOT}/card-figures.sh"
+awk '/^NBSP=/ { f = 1 } /^FIRST_DATE=/ { exit } f' "${REPO_DIR}/scripts/generate-report.sh" > "$CARD_FIGURES"
+# shellcheck source=/dev/null
+. "$CARD_FIGURES"
+NB="$(printf '\302\240')"
+check "card: whole kilograms, French"  "1${NB}693 kg"  "$(card_co2 1692603.9 fr)"
+check "card: whole kilograms, English" "1,693 kg"      "$(card_co2 1692603.9 en)"
+check "card: one decimal under 10 kg"  "3,4 kg|3.4 kg" "$(card_co2 3400 fr)|$(card_co2 3400 en)"
+check "card: 9.98 kg rounds to 10 kg"  "10 kg"         "$(card_co2 9980 en)"
+check "card: grams under a kilo"       "999 g|1.0 kg"  "$(card_co2 999.4 en)|$(card_co2 999.5 en)"
+check "card: tonnes from 10 t"         "12,4 t"        "$(card_co2 12412345 fr)"
+check "card: a sum grouped twice"      "1${NB}234${NB}567|1,234,567" "$(card_number 1234567.4 0 fr)|$(card_number 1234567.4 0 en)"
+
 # ----------------------------------------------------------------
 
 echo ""

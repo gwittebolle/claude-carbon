@@ -1517,7 +1517,7 @@ cc_slices_with() {
 # as YYYY-MM-DD: the caller treats it as no bound.
 cc_local_epoch() {
   case "$1" in [0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) ;; *) return 1 ;; esac
-  case "${2:-}" in ''|'+1 day'|'+1 month'|'+1 year'|'-30 days') ;; *) return 1 ;; esac
+  case "${2:-}" in ''|'+1 day'|'+1 month'|'+1 year') ;; *) return 1 ;; esac
   if [ -n "${2:-}" ]; then
     printf "CAST(strftime('%%s', '%s', '%s', 'utc') AS INTEGER)" "$1" "$2"
   else
