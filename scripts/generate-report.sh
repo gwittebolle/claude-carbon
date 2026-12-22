@@ -120,14 +120,12 @@ if [ -n "$UNTIL" ]; then
   AT_WHERE="${AT_WHERE} AND at < $(cc_local_epoch "$UNTIL")"
 fi
 
-# Anchor date for every "how long has this been running" computation: the upper
-# bound when the period is closed, today otherwise.
+# The last day of the window: the upper bound when the period is closed, today otherwise.
 if [ -n "$UNTIL" ]; then
   LAST_DAY="$(date -j -v-1d -f "%Y-%m-%d" "$UNTIL" +%Y-%m-%d 2>/dev/null || date -d "${UNTIL} -1 day" +%Y-%m-%d 2>/dev/null || echo "$UNTIL")"
 else
   LAST_DAY="$TODAY"
 fi
-PERIOD_END_EPOCH="$(date -j -f "%Y-%m-%d" "$LAST_DAY" +%s 2>/dev/null || date -d "$LAST_DAY" +%s 2>/dev/null || date +%s)"
 
 # Filename carries the window when it is closed, so two runs of the same period
 # don't overwrite each other with different numbers.
@@ -214,8 +212,38 @@ EOF
 # shellcheck source=scripts/format-lib.sh
 . "$SCRIPT_DIR/format-lib.sh"
 
-read -r TOTAL_CO2_VALUE TOTAL_CO2_UNIT <<< "$(format_co2 "$TOTAL_CO2_RAW")"
-TOTAL_COST="$(echo "$TOTAL_COST_RAW" | LC_ALL=C awk '{printf "%.0f", $1}')"
+NBSP="$(printf '\302\240')"
+
+# card_number <number> <decimals> <fr|en>: a figure as the card writes it, thousands
+# grouped and decimals marked the way the card's language does ("1 693", "3,4" / "1,693",
+# "3.4"). The space is a no-break one: a figure never wraps.
+card_number() {
+  local sep="," dot="."
+  if [ "$3" = "fr" ]; then sep="$NBSP"; dot=","; fi
+  LC_ALL=C awk -v n="$1" -v d="$2" -v sep="$sep" -v dot="$dot" 'BEGIN {
+    s = sprintf("%." d "f", n); dec = ""
+    if (i = index(s, ".")) { dec = dot substr(s, i + 1); s = substr(s, 1, i - 1) }
+    out = ""
+    while (length(s) > 3) { out = sep substr(s, length(s) - 2) out; s = substr(s, 1, length(s) - 3) }
+    print s out dec
+  }'
+}
+
+# card_co2 <grams> <fr|en>: "432 g", "3.4 kg", "1,693 kg", "12.4 t". The tiers of
+# format_co2, which the badge, the PR report and their tests keep, without the decimal from
+# 10 kg up: on an estimate it reads as precision the factors do not carry. The thresholds
+# sit where the rounding crosses over, so 9.98 kg prints "10 kg".
+card_co2() {
+  if cc_num_ge "$1" "$TONNE_TIER_GRAMS"; then
+    echo "$(card_number "$(echo "$1" | LC_ALL=C awk '{printf "%.6f", $1 / 1000000}')" 1 "$2") t"
+  elif cc_num_ge "$1" 9950; then
+    echo "$(card_number "$(echo "$1" | LC_ALL=C awk '{printf "%.6f", $1 / 1000}')" 0 "$2") kg"
+  elif cc_num_ge "$1" 999.5; then
+    echo "$(card_number "$(echo "$1" | LC_ALL=C awk '{printf "%.6f", $1 / 1000}')" 1 "$2") kg"
+  else
+    echo "$(card_number "$1" 0 "$2") g"
+  fi
+}
 FIRST_DATE="$(echo "$FIRST_DATE_RAW" | cut -c1-10)"
 # Car equivalence factors: data/factors.json "equivalences", derivations in
 # METHODOLOGY.md "Equivalences used in reports". The FR card always uses the ADEME
@@ -244,8 +272,8 @@ EQUIV_TAG_EN="$(jq -r --arg set "$EQUIV_SET" '.equivalences[$set][] | select(.id
 EQUIV_TAG_FR="$(jq -r '.equivalences.fr[] | select(.id == "car") | .tag // .source' "$FACTORS_FILE" || true)"
 # Whole units: a decimal on thousands of km reads as precision the factors don't
 # carry, and /carbon-report already prints its car row without one.
-EQUIV_KM_FR="$(echo "$TOTAL_CO2_RAW" | LC_ALL=C awk -v f="$EQUIV_FACTOR_FR" '{printf "%.0f", $1/f}')"
-EQUIV_KM_EN="$(echo "$TOTAL_CO2_RAW" | LC_ALL=C awk -v f="$EQUIV_FACTOR_EN" '{printf "%.0f", $1/f}')"
+EQUIV_KM_FR="$(card_number "$(echo "$TOTAL_CO2_RAW" | LC_ALL=C awk -v f="$EQUIV_FACTOR_FR" '{printf "%.6f", $1/f}')" 0 fr)"
+EQUIV_KM_EN="$(card_number "$(echo "$TOTAL_CO2_RAW" | LC_ALL=C awk -v f="$EQUIV_FACTOR_EN" '{printf "%.6f", $1/f}')" 0 en)"
 
 # In default mode, label the report with the actual earliest session month, not Jan 1st
 # (transcripts older than ~30 days are purged, so the real data rarely starts in January).
@@ -270,7 +298,6 @@ fi
 
 # Format tokens: millions under a billion, then billions with one decimal (Md in French,
 # B in English), so a total never reads "47000M"
-NBSP="$(printf '\302\240')"
 TOKENS_FR="$(LC_ALL=C awk -v n="$TOTAL_TOKENS_RAW" 'BEGIN { if (n >= 999.5e6) { v = sprintf("%.1f", n / 1e9); sub(/\./, ",", v); printf "%s Md", v } else printf "%.0fM", n / 1e6 }')"
 TOKENS_EN="$(LC_ALL=C awk -v n="$TOTAL_TOKENS_RAW" 'BEGIN { if (n >= 999.5e6) printf "%.1fB", n / 1e9; else printf "%.0fM", n / 1e6 }')"
 # The share re-read from the cache, under the figure; left out below 1% (an install
@@ -284,102 +311,42 @@ else
   CACHE_NOTE_EN=""
 fi
 
-# Projection annuelle (fourchette)
-# Use actual first session date, not --since filter
-ACTUAL_FIRST="$(echo "$FIRST_DATE" | cut -c1-10)"
-_FIRST_EPOCH="$(date -j -f "%Y-%m-%d" "${ACTUAL_FIRST}" +%s 2>/dev/null || date -d "${ACTUAL_FIRST}" +%s 2>/dev/null || echo "")"
-if [ -n "$_FIRST_EPOCH" ]; then
-  DAYS_ELAPSED="$(( ( PERIOD_END_EPOCH - _FIRST_EPOCH ) / 86400 ))"
-else
-  DAYS_ELAPSED=0
-fi
-if [ "$DAYS_ELAPSED" -gt 0 ]; then
-  # Linear: average daily rate extrapolated. Kept in GRAMS so the range can pick
-  # its unit with the same rule as every other figure (see format-lib.sh).
-  PROJ_LINEAR="$(echo "$TOTAL_CO2_RAW $DAYS_ELAPSED" | LC_ALL=C awk '{printf "%.4f", ($1 / $2) * 365}')"
-
-  # Trend: last 30 days daily rate extrapolated (local days, the CO2 where it was emitted)
-  if [ -n "$UNTIL" ]; then
-    TREND_LO="$(cc_local_epoch "$UNTIL" '-30 days')"
-  else
-    TREND_LO="$(cc_local_epoch "$TODAY" '-30 days')"
-  fi
-  LAST_MONTH_DATA="$(sqlite3 "$DB_PATH" "${SLICES} SELECT SUM(co2_grams), date(MIN(at), 'unixepoch', 'localtime'), date(MAX(at), 'unixepoch', 'localtime') FROM slices ${AT_WHERE} AND at >= ${TREND_LO};" | tr '|' ' ')"
-  LAST_MONTH_CO2="$(echo "$LAST_MONTH_DATA" | LC_ALL=C awk '{print $1}')"
-  LAST_MONTH_START="$(echo "$LAST_MONTH_DATA" | LC_ALL=C awk '{print $2}' | cut -c1-10)"
-  LAST_MONTH_END="$(echo "$LAST_MONTH_DATA" | LC_ALL=C awk '{print $3}' | cut -c1-10)"
-  LAST_MONTH_DAYS="$(( ( $(date -j -f "%Y-%m-%d" "${LAST_MONTH_END}" +%s 2>/dev/null || date -d "${LAST_MONTH_END}" +%s 2>/dev/null) - $(date -j -f "%Y-%m-%d" "${LAST_MONTH_START}" +%s 2>/dev/null || date -d "${LAST_MONTH_START}" +%s 2>/dev/null) ) / 86400 ))"
-  if [ "$LAST_MONTH_DAYS" -gt 0 ]; then
-    PROJ_TREND="$(echo "$LAST_MONTH_CO2 $LAST_MONTH_DAYS" | LC_ALL=C awk '{printf "%.4f", ($1 / $2) * 365}')"
-  else
-    PROJ_TREND="$PROJ_LINEAR"
-  fi
-
-  # Sort low-high for display (compare as floats)
-  LOW="$(echo "$PROJ_LINEAR $PROJ_TREND" | LC_ALL=C awk '{if ($1 <= $2) print $1; else print $2}')"
-  HIGH="$(echo "$PROJ_LINEAR $PROJ_TREND" | LC_ALL=C awk '{if ($1 >= $2) print $1; else print $2}')"
-  # The projection does NOT follow the 10 t rule the totals use. A total is a
-  # measurement and reads better as a four-digit kilogram figure; a projection is an
-  # extrapolation from a daily average, and "1414 - 1686 kg" claims a precision it
-  # simply does not have. Tonnes with one decimal state the same range at the
-  # resolution the method actually supports.
-  #
-  # Below 0.1 t the tonne tier would collapse to "0.0 - 0.1", so light users fall
-  # back to whole kilograms. Both bounds always share the unit, picked on HIGH.
-  if cc_num_ge "$HIGH" 100000; then
-    PROJECTION_UNIT="tCO₂"
-    _PROJ_LO_VAL="$(echo "$LOW"  | LC_ALL=C awk '{printf "%.1f", $1/1000000}')"
-    _PROJ_HI_VAL="$(echo "$HIGH" | LC_ALL=C awk '{printf "%.1f", $1/1000000}')"
-  else
-    PROJECTION_UNIT="kgCO₂"
-    _PROJ_LO_VAL="$(echo "$LOW"  | LC_ALL=C awk '{printf "%.0f", $1/1000}')"
-    _PROJ_HI_VAL="$(echo "$HIGH" | LC_ALL=C awk '{printf "%.0f", $1/1000}')"
-  fi
-  PROJECTION="${_PROJ_LO_VAL} - ${_PROJ_HI_VAL}"
-else
-  PROJECTION="0"
-  PROJECTION_UNIT="kgCO₂"
-fi
-
 # Format model
 TOP_MODEL_DISPLAY="$(echo "$TOP_MODEL" | sed 's/claude-//' | sed 's/-4-6//' | sed 's/-4-5.*//')"
 
 # ── Monthly bars HTML ───────────────────────────────────────
 MONTHLY_DATA="$(sqlite3 -separator '|' "$DB_PATH" "${SLICES} SELECT strftime('%Y-%m', at, 'unixepoch', 'localtime') AS m, SUM(co2_grams) FROM slices ${AT_WHERE} GROUP BY m ORDER BY m;")"
-MAX_MONTH_CO2="$(echo "$MONTHLY_DATA" | LC_ALL=C awk -F'|' 'BEGIN{m=0} {if($2>m)m=$2} END{print m}')"
-
-MONTHLY_BARS=""
-MONTH_NAMES="Jan Fév Mar Avr Mai Jun Jul Aoû Sep Oct Nov Déc"
-while IFS='|' read -r month_key month_co2; do
-  [ -z "$month_key" ] && continue
-  month_num="${month_key:5:2}"
-  month_num_clean="$(echo "$month_num" | sed 's/^0//')"
-  month_label="$(echo "$MONTH_NAMES" | LC_ALL=C awk -v n="$month_num_clean" '{print $n}')"
-  if [ "$MAX_MONTH_CO2" -gt 0 ] 2>/dev/null; then
-    pct="$(echo "$month_co2 $MAX_MONTH_CO2" | LC_ALL=C awk '{printf "%.0f", ($1/$2)*100}')"
-  else
-    pct="10"
-  fi
-  co2_display="$(format_co2 "$month_co2")"
-  MONTHLY_BARS="${MONTHLY_BARS}<div class=\"bar-row\"><span class=\"bar-label\">${month_label}</span><div class=\"bar-track\"><div class=\"bar-fill\" style=\"width: ${pct}%\"></div></div><span class=\"bar-value\">${co2_display}</span></div>"
-done <<< "$MONTHLY_DATA"
 
 # ── Parse top 5 projects ───────────────────────────────────
-declare -a P_NAME P_CO2 P_SESSIONS
+declare -a P_NAME P_CO2_RAW P_CO2 P_SESSIONS_RAW P_SESSIONS
 i=0
 while IFS='|' read -r pname pco2 psessions; do
   [ -z "$pname" ] && continue
   P_NAME[$i]="$pname"
-  P_CO2[$i]="$(format_co2 "$pco2")"
-  P_SESSIONS[$i]="$psessions"
+  P_CO2_RAW[$i]="$pco2"
+  P_SESSIONS_RAW[$i]="$psessions"
   i=$((i+1))
 done <<< "$TOP_PROJECTS"
 
 for ((j=i; j<5; j++)); do
   P_NAME[$j]="-"
-  P_CO2[$j]="-"
-  P_SESSIONS[$j]="0"
+  P_CO2_RAW[$j]=""
+  P_SESSIONS_RAW[$j]="0"
 done
+
+# set_figures <fr|en>: every figure the templates and the Totals line take, as that
+# language writes it.
+set_figures() {
+  local k
+  read -r TOTAL_CO2_VALUE TOTAL_CO2_UNIT <<< "$(card_co2 "$TOTAL_CO2_RAW" "$1")"
+  TOTAL_COST_DISPLAY="$(card_number "$TOTAL_COST_RAW" 0 "$1")"
+  TOTAL_SESSIONS_DISPLAY="$(card_number "$TOTAL_SESSIONS" 0 "$1")"
+  for k in 0 1 2 3 4; do
+    P_CO2[$k]="-"
+    [ -n "${P_CO2_RAW[$k]}" ] && P_CO2[$k]="$(card_co2 "${P_CO2_RAW[$k]}" "$1")"
+    P_SESSIONS[$k]="$(card_number "${P_SESSIONS_RAW[$k]}" 0 "$1")"
+  done
+}
 
 # ── Generate HTML files ─────────────────────────────────────
 echo "Generating HTML variants..."
@@ -392,17 +359,15 @@ inject_common() {
     -e "s|{{SINCE_LABEL}}|${SINCE_LABEL}|g" \
     -e "s|{{TOTAL_CO2_VALUE}}|${TOTAL_CO2_VALUE}|g" \
     -e "s|{{TOTAL_CO2_UNIT}}|${TOTAL_CO2_UNIT}|g" \
-    -e "s|{{TOTAL_SESSIONS}}|${TOTAL_SESSIONS}|g" \
+    -e "s|{{TOTAL_SESSIONS}}|${TOTAL_SESSIONS_DISPLAY}|g" \
     -e "s|{{FIRST_DATE}}|${FIRST_DATE}|g" \
-    -e "s|{{TOTAL_COST}}|${TOTAL_COST}|g" \
+    -e "s|{{TOTAL_COST}}|${TOTAL_COST_DISPLAY}|g" \
     -e "s|{{EQUIV_KM}}|${EQUIV_KM}|g" \
     -e "s|{{EQUIV_UNIT}}|${EQUIV_UNIT}|g" \
     -e "s|{{EQUIV_SRC}}|${EQUIV_SRC}|g" \
     -e "s|{{TOP_MODEL}}|${TOP_MODEL_DISPLAY}|g" \
     -e "s|{{TOTAL_TOKENS}}|${TOKENS_DISPLAY}|g" \
     -e "s|{{CACHE_NOTE}}|${CACHE_NOTE}|g" \
-    -e "s|{{PROJECTION}}|${PROJECTION}|g" \
-  -e "s|{{PROJECTION_UNIT}}|${PROJECTION_UNIT}|g" \
     -e "s|{{P1_NAME}}|${P_NAME[0]}|g" \
     -e "s|{{P1_CO2}}|${P_CO2[0]}|g" \
     -e "s|{{P1_SESSIONS}}|${P_SESSIONS[0]}|g" \
@@ -422,6 +387,7 @@ inject_common() {
 }
 
 # Generate FR templates
+set_figures fr
 SINCE_LABEL="$SINCE_LABEL_FR"
 EQUIV_KM="$EQUIV_KM_FR"
 EQUIV_UNIT="km"
@@ -434,6 +400,7 @@ inject_common "$TEMPLATE_DIR/report-summary.html" "$TMP_SUMMARY_FR"
 inject_common "$TEMPLATE_DIR/report-detailed.html" "$TMP_DETAILED_FR"
 
 # Generate EN templates
+set_figures en
 SINCE_LABEL="$SINCE_LABEL_EN"
 EQUIV_KM="$EQUIV_KM_EN"
 EQUIV_UNIT="$EQUIV_UNIT_EN"
@@ -452,13 +419,16 @@ TMP_SUMMARY="$TMP_SUMMARY_FR"
 # already required below for the Playwright lookup, so this costs no new dependency
 # and it drops python3, which a stock Windows does not ship.
 _t=$(mktemp "${CC_TMP}/claude-carbon-monthly-XXXXXX"); TMP_MONTHLY="${_t}.txt"; mv "$_t" "$TMP_MONTHLY"
-echo "$MONTHLY_DATA" > "$TMP_MONTHLY"
+while IFS='|' read -r _m _g; do
+  [ -z "$_m" ] && continue
+  echo "${_m}|${_g}|$(card_co2 "$_g" fr)|$(card_co2 "$_g" en)"
+done <<< "$MONTHLY_DATA" > "$TMP_MONTHLY"
 
 export TMP_SUMMARY TMP_SUMMARY_EN TMP_MONTHLY
 node << 'NODEEOF'
 const fs = require("fs");
 
-const MONTHS_FR = ["Jan", "Fév", "Mar", "Avr", "Mai", "Jun", "Jul", "Aoû", "Sep", "Oct", "Nov", "Déc"];
+const MONTHS_FR = ["Janv", "Févr", "Mars", "Avr", "Mai", "Juin", "Juil", "Août", "Sept", "Oct", "Nov", "Déc"];
 const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const summaryFr = process.env.TMP_SUMMARY || "";
@@ -467,13 +437,9 @@ const monthlyFile = process.env.TMP_MONTHLY || "";
 
 const rows = [];
 for (const line of fs.readFileSync(monthlyFile, "utf8").split("\n")) {
-  const trimmed = line.trim();
-  const sep = trimmed.indexOf("|");
-  if (!trimmed || sep === -1) continue;
-  rows.push({
-    monthIndex: parseInt(trimmed.slice(0, sep).split("-")[1], 10) - 1,
-    co2: parseFloat(trimmed.slice(sep + 1)),
-  });
+  const [month, co2, fr, en] = line.split("|");
+  if (!month || en === undefined) continue;
+  rows.push({ monthIndex: parseInt(month.split("-")[1], 10) - 1, co2: parseFloat(co2), fr, en });
 }
 
 const maxCo2 = rows.length ? Math.max(...rows.map((r) => r.co2)) : 1;
@@ -481,24 +447,23 @@ const maxCo2 = rows.length ? Math.max(...rows.map((r) => r.co2)) : 1;
 // Each language gets its own bars, rather than building the French ones and
 // translating the finished page afterwards: a blind ">Mai<" → ">May<" pass over
 // the English file would also rewrite any other three-letter match it found.
-const barsFor = (months) =>
+const barsFor = (months, lang) =>
   rows
     .map((r) => {
-      const display = r.co2 >= 1000 ? (r.co2 / 1000).toFixed(1) + " kg" : r.co2.toFixed(0) + " g";
       const pct = Math.round((r.co2 / maxCo2) * 100);
       return (
         '<div class="bar-row">' +
         '<span class="bar-label">' + months[r.monthIndex] + "</span>" +
         '<div class="bar-track"><div class="bar-fill" style="width: ' + pct + '%"></div></div>' +
-        '<span class="bar-value">' + display + "</span>" +
+        '<span class="bar-value">' + r[lang] + "</span>" +
         "</div>\n"
       );
     })
     .join("");
 
-for (const [file, months] of [[summaryFr, MONTHS_FR], [summaryEn, MONTHS_EN]]) {
+for (const [file, months, lang] of [[summaryFr, MONTHS_FR, "fr"], [summaryEn, MONTHS_EN, "en"]]) {
   if (!file || !fs.existsSync(file)) continue;
-  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("{{MONTHLY_BARS}}", barsFor(months)));
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("{{MONTHLY_BARS}}", barsFor(months, lang)));
 }
 NODEEOF
 
@@ -511,7 +476,7 @@ rm -f "$TMP_MONTHLY"
 # default, the French set when only the FR card was asked for. The label stays
 # English: the line itself is English.
 if [ "$LANG_FILTER" = "fr" ]; then
-  EQUIV_KM="$EQUIV_KM_FR"
+  EQUIV_KM="$(card_number "$(echo "$TOTAL_CO2_RAW" | LC_ALL=C awk -v f="$EQUIV_FACTOR_FR" '{printf "%.6f", $1/f}')" 0 en)"
   EQUIV_UNIT="km"
   EQUIV_SRC="$EQUIV_SRC_FR"
 else
@@ -530,7 +495,7 @@ if [ ! -f "${STATE_DIR}/card-tokens-with-cache" ]; then
   fi
   { mkdir -p "$STATE_DIR" && : > "${STATE_DIR}/card-tokens-with-cache"; } 2>/dev/null || true
 fi
-echo "Totals since ${SINCE_LABEL_EN}: ${TOTAL_CO2_VALUE} ${TOTAL_CO2_UNIT} CO2e · \$${TOTAL_COST} · ${EQUIV_KM} ${EQUIV_UNIT} by car (${EQUIV_SRC}) · ${TOTAL_SESSIONS} sessions"
+echo "Totals since ${SINCE_LABEL_EN}: ${TOTAL_CO2_VALUE} ${TOTAL_CO2_UNIT} CO2e · \$${TOTAL_COST_DISPLAY} · ${EQUIV_KM} ${EQUIV_UNIT} by car (${EQUIV_SRC}) · ${TOTAL_SESSIONS_DISPLAY} sessions"
 
 # The card put in front of the user: the French one on the French locale, which is also the set whose figure the Totals line quotes.
 if [ "$LANG_FILTER" = "fr" ] || { [ -z "$LANG_FILTER" ] && [ "$EQUIV_SET" = "fr" ]; }; then
