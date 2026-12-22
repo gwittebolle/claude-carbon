@@ -2,6 +2,23 @@
 
 ## 2026-12-22
 
+### fix: Opus 5.6 and Sonnet 5.6 are billed at their own cache-read price
+
+Claude Opus 5.6 and Sonnet 5.6, launched on 21 December, sell at the prices of Opus 5.5 and
+Sonnet 5.5: $4 / $20 and $2 / $10, with cache reads at 0.05x the input price. Without an entry of
+their own they took the family price, whose cache reads are at 0.1x, so the API-price cost shown
+for a session was too high, by more than half on a long session made mostly of cache reads.
+`data/prices.json` now carries both in `model_overrides`, and three golden vectors pin them.
+The CO2 was right and does not change.
+
+A 5.6 session recorded before this version keeps the cost it was stored with, unless it is
+still open; `scripts/recompute.sh --with-cost` re-prices the stored sessions.
+
+`docs/reduce.md` follows Claude Code 2.1.354: the auto-compact window and the
+effort level saved for a 5.5 model do not apply to 5.6; changing the effort level no longer breaks
+the cache on Opus 5.5, Sonnet 5.5, Haiku 5.5 and later; auto-compaction can trigger near
+400,000 tokens; and the subagent example uses the `haiku` alias instead of Haiku 4.5.
+
 ### feat(card): figures rounded as their language writes them, and no more yearly projection
 
 The `/carbon-card` summary carried a "yearly projection". On a card made in late December it

@@ -10,13 +10,13 @@ In a Claude Code session, almost all tokens are cache reads: about 96% in [Hausf
 
 In practice, and this is also what [Anthropic's own guide](https://code.claude.com/docs/en/best-practices) recommends for quality reasons: one session per task rather than one session for the day, `/clear` when the subject changes, `/btw` for a side question whose answer should not stay in the history, and a narrow scope for investigations ("look at `src/auth/`" rather than "investigate the codebase"). When a large feature starts with a spec, write the spec in one session and implement it in a fresh one. `/context` shows what the current session carries, by category.
 
-A million-token window makes this lever matter more, not less. On models that run at 1M by default, auto-compaction only triggers near the top of that window, so a session left alone grows to a context several times what a 200k model would ever reach. Setting a smaller auto-compact window (see below) keeps the generation context bounded whatever the model allows.
+A million-token window makes this lever matter more, not less. On models that run at 1M by default, auto-compaction triggers late: near 400,000 tokens by default since Claude Code 2.1.334, near the top of the window before it. A session left alone grows to a context at least twice what a 200k model would ever reach. Setting a smaller auto-compact window (see below) keeps the generation context bounded whatever the model allows.
 
 Subagents help when the work is broad and needs little context: exploration, wide searches, a review of a diff, a verbose operation such as a test run or a log scan. They read what they need in their own context and hand back a conclusion, so the main session never carries the files. Each of them also loads its own system prompt, `CLAUDE.md` and tool set, none of it shared with the main session's cache, so a subagent on a small, context-heavy task costs more than doing it in place.
 
 ## Compaction is a trade-off, not a free gain
 
-Compaction (automatic near the top of the window, manual with `/compact`) has the model write a summary of the session so far. That summary is generated output, and the turn after it rebuilds the conversation cache on the shorter history. While the cache is warm, the summarisation request reads the existing prefix from cache, so a mid-session `/compact` costs a fraction of what the context size suggests; after a break longer than the cache lifetime, it reprocesses the whole history uncached, which is why compacting a resumed old session is the expensive case. In a long session the trade pays off, because every later output token runs in a smaller context. In a short one it does not. Compaction rebuilds the cache once; a pruning that rewrites the history at every turn loses the cached prefix each time: in one study on SWE-bench tasks, keeping only an agent's last five tool observations shortened the prompt by a third, and the estimated GPU energy still went up by 126% ([Yu et al.](https://arxiv.org/abs/2610.34763)).
+Compaction (automatic when the auto-compact window fills, manual with `/compact`) has the model write a summary of the session so far. That summary is generated output, and the turn after it rebuilds the conversation cache on the shorter history. While the cache is warm, the summarisation request reads the existing prefix from cache, so a mid-session `/compact` costs a fraction of what the context size suggests; after a break longer than the cache lifetime, it reprocesses the whole history uncached, which is why compacting a resumed old session is the expensive case. In a long session the trade pays off, because every later output token runs in a smaller context. In a short one it does not. Compaction rebuilds the cache once; a pruning that rewrites the history at every turn loses the cached prefix each time: in one study on SWE-bench tasks, keeping only an agent's last five tool observations shortened the prompt by a third, and the estimated GPU energy still went up by 126% ([Yu et al.](https://arxiv.org/abs/2610.34763)).
 
 Three ways to get more out of it, all from [Anthropic's prompt caching page](https://code.claude.com/docs/en/prompt-caching): `/compact <instructions>` to say what must survive, so the next turns do not re-read it; the rewind menu's "summarize from here" to condense only the part that is done; and `/rewind` instead of `/compact` when you are abandoning a path, since rewinding truncates back to a prefix that is already cached rather than building a new one. To compact earlier than the default, set the auto-compact window in tokens:
 
@@ -25,6 +25,8 @@ Three ways to get more out of it, all from [Anthropic's prompt caching page](htt
 ```
 
 The same value goes in `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for every session, and `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` keeps 1M-capable models at the 200k boundary.
+
+What you save with `/autocompact` and `/effort` is kept per model. Claude Code 2.1.354 moves a saved Opus 5.5 or Sonnet 5.5 pick to 5.6 and does not carry these two over: set them again.
 
 ## Trim what every turn carries
 
@@ -36,7 +38,7 @@ MCP tool schemas are deferred by default: only the tool names and server instruc
 
 ## Do not break the cache mid-session
 
-Prompt caching is what makes the re-read tokens cheap, and it only works on an unchanged prefix ([Don't Break the Cache](https://arxiv.org/abs/2601.06007)). Claude Code orders each request so that what rarely changes comes first, and [documents what breaks it](https://code.claude.com/docs/en/prompt-caching#actions-that-invalidate-the-cache): switching model, changing effort level (except on Fable 5.1 with a subscription or API key), turning on fast mode, denying a whole tool, accumulating many images, upgrading Claude Code, and resuming a long session after the cache has expired. Each of those makes the next request reprocess the entire history uncached. Pick the model and effort at the top of a session, and make the other changes between sessions. Editing `CLAUDE.md` mid-session does not break the cache, but it does not apply either until the next `/clear` or restart. `/usage` shows the session's cache hit ratio and the likely cause of the last miss.
+Prompt caching is what makes the re-read tokens cheap, and it only works on an unchanged prefix ([Don't Break the Cache](https://arxiv.org/abs/2601.06007)). Claude Code orders each request so that what rarely changes comes first, and [documents what breaks it](https://code.claude.com/docs/en/prompt-caching#actions-that-invalidate-the-cache): switching model, changing effort level (except, with a subscription or API key, on Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 and later), turning on fast mode, denying a whole tool, accumulating many images, upgrading Claude Code, and resuming a long session after the cache has expired. Each of those makes the next request reprocess the entire history uncached. Pick the model at the top of a session, the effort too on an older model, and make the other changes between sessions. Editing `CLAUDE.md` mid-session does not break the cache, but it does not apply either until the next `/clear` or restart. `/usage` shows the session's cache hit ratio and the likely cause of the last miss.
 
 ## Fewer turns, fewer failed loops
 
@@ -50,7 +52,7 @@ A study of a public dataset of developer prompts ([Sustainable AI Assistance Thr
 
 ## Match reasoning to the task
 
-On reasoning models the hidden trace is most of the output tokens, and the energy per output token is the same inside and outside the trace ([Pasandi & Nadeem, HotCarbon 2026](https://hotcarbon.org/assets/2026/paper-102.pdf)). In their measurements, capping the trace on routine tasks costs little accuracy, and in production measurements a small share of long reasoning requests accounts for a large share of the energy ([Oviedo et al.](https://arxiv.org/abs/2509.20241)). The lever is the effort level per type of task, not a "be concise" instruction, which only shortens the visible answer. Set it at the start of the session, since changing it later breaks the cache on most models:
+On reasoning models the hidden trace is most of the output tokens, and the energy per output token is the same inside and outside the trace ([Pasandi & Nadeem, HotCarbon 2026](https://hotcarbon.org/assets/2026/paper-102.pdf)). In their measurements, capping the trace on routine tasks costs little accuracy, and in production measurements a small share of long reasoning requests accounts for a large share of the energy ([Oviedo et al.](https://arxiv.org/abs/2509.20241)). The lever is the effort level per type of task, not a "be concise" instruction, which only shortens the visible answer. On a model older than those listed above, set it at the start of the session, since changing it later breaks the cache:
 
 ```text
 /effort low
@@ -67,7 +69,7 @@ After context, the Opus multiplier is the largest term in the sensitivity run, a
 ```json
 {
   "env": {
-    "CLAUDE_CODE_SUBAGENT_MODEL": "claude-haiku-4-5"
+    "CLAUDE_CODE_SUBAGENT_MODEL": "haiku"
   }
 }
 ```
